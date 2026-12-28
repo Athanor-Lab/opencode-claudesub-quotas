@@ -4,10 +4,10 @@ import { dirname, join } from "node:path";
 import { fetchUsage } from "./api.js";
 import type { QuotaState } from "./types.js";
 
-const CACHE_FILE = join(homedir(), ".cache", "opencode-claudesub-quotas", "usage-v2.json");
+const CACHE_FILE = join(homedir(), ".cache", "opencode-claudesub-quotas", "usage-v3.json");
 const RETRY_AFTER_ERROR_MS = 60_000;
 
-let state: QuotaState = { rows: [], fetchedAtMs: null, error: null };
+let state: QuotaState = { rows: [], plan: null, fetchedAtMs: null, error: null };
 let lastAttemptMs = 0;
 let blockedUntilMs = 0;
 let inflight: Promise<QuotaState> | null = null;
@@ -35,7 +35,7 @@ async function update(maxAgeMs: number): Promise<QuotaState> {
   lastAttemptMs = now;
   const result = await fetchUsage();
   if (result.ok) {
-    state = { rows: result.rows, fetchedAtMs: Date.now(), error: null };
+    state = { rows: result.rows, plan: result.plan, fetchedAtMs: Date.now(), error: null };
     await saveToDisk();
   } else {
     state = { ...state, error: result.error };

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { formatResetCountdown, renderPanel } from "./format.js";
+import { formatResetCountdown, formatShares, renderPanel } from "./format.js";
+import { planName } from "./plan.js";
 import { parseUsage } from "./usage.js";
 
 const RESET = "2026-12-29T11:00:00+00:00";
@@ -54,8 +55,25 @@ describe("parseUsage", () => {
 });
 
 test("a failed first fetch shows the error, not 0%", () => {
-  const panel = renderPanel({ rows: [], fetchedAtMs: null, error: "no_credentials" }, 0);
+  const panel = renderPanel({ rows: [], plan: null, fetchedAtMs: null, error: "no_credentials" }, 0);
   expect(panel).toBe("Not signed in: claude auth login");
+});
+
+test("splits the weekly limit by product and hides unused ones", () => {
+  const share = (display_name: string, percent_of_limit: number) => ({ display_name, percent_of_limit });
+  const rows = parseUsage({
+    limits: [{ kind: "weekly_all", group: "weekly", percent: 77, resets_at: RESET }],
+    seven_day_breakdown: { rows: [share("Chats", 22), share("Claude Code", 55), share("Cowork", 0)] },
+  });
+  expect(formatShares(rows![0]!.shares)).toBe("Claude Code 55% \u00b7 Chats 22%");
+});
+
+test("planName uses the current names", () => {
+  expect(planName("max", "default_claude_max_20x")).toBe("Ultra");
+  expect(planName("max", "default_claude_max_5x")).toBe("Max");
+  expect(planName("pro", "default_claude_ai")).toBe("Pro");
+  expect(planName("mystery", undefined)).toBe("mystery");
+  expect(planName(undefined, undefined)).toBeNull();
 });
 
 test("formatResetCountdown picks the unit", () => {

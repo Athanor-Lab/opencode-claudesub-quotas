@@ -1,12 +1,14 @@
 import { clampPercent } from "./format.js";
-import type { QuotaRow, Severity } from "./types.js";
+import type { QuotaRow, Severity, Share } from "./types.js";
 
 type Json = Record<string, unknown>;
+
+const WEEKLY_ALL = "Weekly \u00b7 all models";
 
 /** Per-window fields, used when the response has no `limits` entry for them. */
 const BUCKETS: ReadonlyArray<readonly [key: string, label: string]> = [
   ["five_hour", "5-hour limit"],
-  ["seven_day", "Weekly \u00b7 all models"],
+  ["seven_day", WEEKLY_ALL],
   ["seven_day_opus", "Weekly \u00b7 Opus"],
   ["seven_day_sonnet", "Weekly \u00b7 Sonnet"],
   ["seven_day_omelette", "Weekly \u00b7 Claude Design"],
@@ -31,7 +33,22 @@ export function parseUsage(body: unknown): QuotaRow[] | null {
     if (session) rows.unshift(session);
   }
 
+  const weekly = rows.find((row) => row.label === WEEKLY_ALL);
+  if (weekly) weekly.shares = sharesOf(body["seven_day_breakdown"]);
+
   return rows.length > 0 ? rows : null;
+}
+
+function sharesOf(breakdown: unknown): Share[] {
+  const rows = isObject(breakdown) && Array.isArray(breakdown["rows"]) ? breakdown["rows"] : [];
+  return rows
+    .flatMap((row): Share[] => {
+      if (!isObject(row)) return [];
+      const label = text(row["display_name"]);
+      const percent = row["percent_of_limit"];
+      return label && typeof percent === "number" && percent > 0 ? [{ label, percent }] : [];
+    })
+    .sort((left, right) => right.percent - left.percent);
 }
 
 function fromLimit(limit: unknown): QuotaRow | null {
@@ -46,6 +63,7 @@ function fromLimit(limit: unknown): QuotaRow | null {
     percent: clampPercent(percent),
     resetsAt: text(limit["resets_at"]),
     severity: isSeverity(limit["severity"]) ? limit["severity"] : severityOf(percent),
+    shares: [],
   };
 }
 
@@ -57,12 +75,13 @@ function fromBucket(key: string, label: string, bucket: unknown): QuotaRow | nul
     percent: clampPercent(bucket["utilization"]),
     resetsAt: text(bucket["resets_at"]),
     severity: severityOf(bucket["utilization"]),
+    shares: [],
   };
 }
 
 function labelOf(kind: string, group: unknown, scope: unknown): string {
   if (group === "session" || kind === "session" || kind === "five_hour") return "5-hour limit";
-  if (kind === "weekly_all") return "Weekly \u00b7 all models";
+  if (kind === "weekly_all") return WEEKLY_ALL;
 
   const name = isObject(scope) ? (nameOf(scope["model"]) ?? nameOf(scope["surface"])) : null;
   const window = group === "weekly" ? "Weekly" : humanize(typeof group === "string" ? group : kind);

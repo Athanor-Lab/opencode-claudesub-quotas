@@ -29,7 +29,7 @@ export default Plugin.define({
     const [settings, updateSettings] = context.storage.store("settings", {
       initial: { refreshSeconds: 90 },
     });
-    const [state, setState] = createSignal<QuotaState>({ rows: [], fetchedAtMs: null, error: null });
+    const [state, setState] = createSignal<QuotaState>({ rows: [], plan: null, fetchedAtMs: null, error: null });
     const [now, setNow] = createSignal(Date.now());
     const [prices, setPrices] = createSignal<Prices>(new Map());
 

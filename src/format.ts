@@ -1,4 +1,4 @@
-import type { QuotaError, QuotaRow, QuotaState } from "./types.js";
+import type { QuotaError, QuotaRow, QuotaState, Share } from "./types.js";
 
 const ERROR_TEXT: Record<QuotaError, string> = {
   no_credentials: "Not signed in: claude auth login",
@@ -78,10 +78,29 @@ export function renderBar(percent: number, width: number): string {
   return "\u2588".repeat(filled) + "\u2591".repeat(width - filled);
 }
 
+const resetDay = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+/** Formats a reset time in the local time zone: "Tue 12:00". */
+export function formatResetDay(resetsAt: string): string {
+  const time = new Date(resetsAt);
+  return Number.isNaN(time.getTime()) ? "--" : resetDay.format(time);
+}
+
+/** Joins what each product used: "Claude Code 55% \u00b7 Chats 22%". */
+export function formatShares(shares: readonly Share[]): string {
+  return shares.map((share) => `${share.label} ${Math.round(share.percent)}%`).join(" \u00b7 ");
+}
+
 /** Renders the limits as plain text, one line each. */
 export function renderPanel(state: QuotaState, nowMs: number): string {
   const width = Math.max(0, ...state.rows.map((row) => row.label.length));
   const lines = state.rows.map((row) => renderLine(row, width, nowMs));
+  if (state.plan) lines.unshift(`Plan: ${state.plan}`);
   if (state.error) lines.push(errorText(state.error));
   return lines.length > 0 ? lines.join("\n") : "Loading...";
 }

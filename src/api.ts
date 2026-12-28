@@ -33,7 +33,7 @@ export async function fetchUsage(): Promise<FetchResult> {
     if (!response.ok) return { ok: false, error: "network" };
 
     const rows = parseUsage(await response.json().catch(() => null));
-    return rows ? { ok: true, rows } : { ok: false, error: "format" };
+    return rows ? { ok: true, rows, plan: auth.plan } : { ok: false, error: "format" };
   } catch {
     return { ok: false, error: "network" };
   }

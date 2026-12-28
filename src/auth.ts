@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { planName } from "./plan.js";
 
 const KEYCHAIN_SERVICE = "Claude Code-credentials";
 const KEYCHAIN_TIMEOUT_MS = 5_000;
@@ -10,7 +11,7 @@ const KEYCHAIN_TIMEOUT_MS = 5_000;
 const run = promisify(execFile);
 
 export type TokenResult =
-  | { ok: true; token: string }
+  | { ok: true; token: string; plan: string | null }
   | { ok: false; error: "no_credentials" | "expired" };
 
 /**
@@ -24,7 +25,7 @@ export type TokenResult =
  */
 export async function resolveToken(): Promise<TokenResult> {
   const envToken = process.env["CLAUDE_CODE_OAUTH_TOKEN"];
-  if (envToken) return { ok: true, token: envToken };
+  if (envToken) return { ok: true, token: envToken, plan: null };
 
   const customDir = process.env["CLAUDE_CONFIG_DIR"];
   const fromKeychain =
@@ -53,12 +54,12 @@ function parse(raw: string | null): TokenResult | null {
   if (!raw) return null;
   try {
     const saved = JSON.parse(raw);
-    const { accessToken, expiresAt } = saved?.claudeAiOauth ?? saved ?? {};
+    const { accessToken, expiresAt, subscriptionType, rateLimitTier } = saved?.claudeAiOauth ?? saved ?? {};
     if (typeof accessToken !== "string" || accessToken.length === 0) return null;
     if (typeof expiresAt === "number" && expiresAt <= Date.now()) {
       return { ok: false, error: "expired" };
     }
-    return { ok: true, token: accessToken };
+    return { ok: true, token: accessToken, plan: planName(subscriptionType, rateLimitTier) };
   } catch {
     return null;
   }

@@ -4,7 +4,15 @@ import type { ResolvedTheme } from "@opencode/theme/tui";
 import { RGBA } from "@opentui/core";
 import type { JSX } from "@opentui/solid";
 import { createMemo, For, Show } from "solid-js";
-import { errorText, formatDollars, formatNumber, formatResetCountdown } from "./format.js";
+import {
+  errorText,
+  formatDollars,
+  formatNumber,
+  formatResetCountdown,
+  formatResetDay,
+  formatShares,
+  truncateEnd,
+} from "./format.js";
 import { barCells, effortDots, sparkline } from "./graphics.js";
 import { costOf, sumTokens, type Prices } from "./session.js";
 import type { QuotaRow, QuotaState } from "./types.js";
@@ -76,15 +84,46 @@ function mix(from: RGBA, to: RGBA, amount: number): RGBA {
   return RGBA.fromInts(channel(0), channel(1), channel(2));
 }
 
+/** Text that shifts from one feedback color to another, letter by letter. */
+function GradientText(props: { text: string }) {
+  const context = usePlugin();
+  const letters = () => [...props.text];
+  return (
+    <text>
+      <b>
+        <For each={letters()}>
+          {(letter, index) => {
+            const { info, error } = context.theme.text.feedback;
+            return <span style={{ fg: mix(info.base, error.base, index() / letters().length) }}>{letter}</span>;
+          }}
+        </For>
+      </b>
+    </text>
+  );
+}
+
 export function PlanCard(props: { state: QuotaState; now: number }) {
   const context = usePlugin();
+  const label = () => labelColor(context.theme);
   const percentColor = (row: QuotaRow) => {
     const { feedback, base } = context.theme.text;
     if (row.severity === "critical") return feedback.error.base;
     return row.severity === "warning" ? feedback.warning.base : base;
   };
+  // Limits that reset together share one line at the bottom.
+  const sharedReset = createMemo(() => {
+    const [first, ...others] = props.state.rows;
+    return first?.resetsAt && others.every((row) => row.resetsAt === first.resetsAt) ? first.resetsAt : null;
+  });
   return (
     <Card title="Claude plan">
+      <Show when={props.state.plan}>
+        {(plan) => (
+          <box paddingBottom={1}>
+            <Row left={<text fg={label()}>Plan</text>} right={<GradientText text={`\u2726 ${plan()}`} />} />
+          </box>
+        )}
+      </Show>
       <For each={props.state.rows}>
         {(row) => (
           <box flexDirection="column">
@@ -92,8 +131,8 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
               left={
                 <text fg={context.theme.text.base}>
                   {row.label}
-                  <span style={{ fg: context.theme.text.muted }}>
-                    {` \u21bb ${formatResetCountdown(row.resetsAt, props.now)}`}
+                  <span style={{ fg: label() }}>
+                    {sharedReset() ? "" : ` \u21bb ${formatResetCountdown(row.resetsAt, props.now)}`}
                   </span>
                 </text>
               }
@@ -103,15 +142,30 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
                 </text>
               }
             />
-            <GradientBar percent={row.percent} />
+            <Show when={row.percent > 0}>
+              <GradientBar percent={row.percent} />
+            </Show>
+            <Show when={row.shares.length > 0}>
+              <text fg={label()}>{truncateEnd(formatShares(row.shares), WIDTH)}</text>
+            </Show>
           </box>
         )}
       </For>
+      <Show when={sharedReset()}>
+        {(resetsAt) => (
+          <box paddingTop={1}>
+            <Row
+              left={<text fg={label()}>{`\u21bb resets in ${formatResetCountdown(resetsAt(), props.now)}`}</text>}
+              right={<text fg={label()}>{formatResetDay(resetsAt())}</text>}
+            />
+          </box>
+        )}
+      </Show>
       <Show when={props.state.error}>
         {(error) => <text fg={context.theme.text.feedback.warning.base}>{errorText(error())}</text>}
       </Show>
       <Show when={!props.state.error && props.state.rows.length === 0}>
-        <text fg={context.theme.text.muted}>Loading...</text>
+        <text fg={label()}>Loading...</text>
       </Show>
     </Card>
   );
