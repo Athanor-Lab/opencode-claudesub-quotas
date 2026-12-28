@@ -5,6 +5,7 @@
     "": {
       "name": "opencode-claudesub-quotas",
       "devDependencies": {
+        "@opencode/client": "2.5.1",
         "@opencode/plugin": "2.5.1",
         "@opencode/theme": "2.5.1",
         "@opentui/core": "^0.8.0",

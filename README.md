@@ -1,6 +1,6 @@
 # opencode-claudesub-quotas
 
-Shows your Claude subscription limits and the session's token usage in the OpenCode sidebar. Requires OpenCode 2.5.1 or later and a Claude Code login.
+Shows your Claude subscription limits, the session's token usage and what the agents are doing in the OpenCode sidebar. Requires OpenCode 2.5.1 or later and a Claude Code login.
 
 ```text
 ╭─ Session ─────────────────────────╮
@@ -13,6 +13,13 @@ Shows your Claude subscription limits and the session's token usage in the OpenC
 │ $ list price              ≈ $8.95 │
 │ ▁▁▁▁▂▁▂▃▂▂▁▂▁▁▁▁▁▁▁▁▂▁█▅▁▁▁▂▁▁▁▂▃ │
 │ output per reply                  │
+╰───────────────────────────────────╯
+╭─ Activity ────────────────────────╮
+│ ¶ reply                      ⠹ 4s │
+│   ▁▂▄▅▇▆▅▇█▇▆▅▇▅▆▇▆▅     ~540 tok │
+│ ✓ notes/a.txt              ~6 tok │
+│ ⚙ Sleep then write file      ⠹ 8s │
+│   general · shell sleep…  Σ 7,663 │
 ╰───────────────────────────────────╯
 ╭─ Claude plan ──────────────────────╮
 │ Weekly · all models ↻ 13h      77% │
@@ -31,6 +38,10 @@ claude-opus-5-6	0.000004	0.00002	0.000005	0.0000002
 ```
 
 The columns are model, input, output, cache write and cache read. Without a price for the model, the cost is left out.
+
+**Activity** appears while the session works. It shows the reasoning or reply being written with its speed, running tools, the last three files written and up to four subagents with their current step and tokens. Files and finished subagents stay until your next prompt. Counts marked with `~` are estimated from the text length.
+
+With the Claude Agent provider, OpenCode only learns about a file once Claude has finished writing it, so the card shows `working` until then. Replies that follow a tool call also tend to arrive in one piece. Providers that stream tool inputs show the file and its size while it is being written.
 
 ## Install
 

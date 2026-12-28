@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { usePlugin } from "@opencode/plugin/tui";
+import type { ResolvedTheme } from "@opencode/theme/tui";
 import { RGBA } from "@opentui/core";
 import type { JSX } from "@opentui/solid";
 import { createMemo, For, Show } from "solid-js";
@@ -11,9 +12,9 @@ import type { QuotaRow, QuotaState } from "./types.js";
 // The sidebar is 38 columns wide inside its padding. The card's border and padding take 4.
 const WIDTH = 34;
 // The scrolling part of the sidebar keeps one more column for its scrollbar.
-const SCROLL_WIDTH = WIDTH - 1;
+export const SCROLL_WIDTH = WIDTH - 1;
 
-function Card(props: { title: string; children: JSX.Element }) {
+export function Card(props: { title: string; children: JSX.Element }) {
   const context = usePlugin();
   // The theme's border color is too close to the sidebar background.
   const borderColor = () => mix(context.theme.text.muted, context.theme.text.base, 0.35);
@@ -32,7 +33,7 @@ function Card(props: { title: string; children: JSX.Element }) {
   );
 }
 
-function Row(props: { left: JSX.Element; right: JSX.Element }) {
+export function Row(props: { left: JSX.Element; right: JSX.Element }) {
   return (
     <box flexDirection="row" justifyContent="space-between">
       {props.left}
@@ -62,6 +63,11 @@ function GradientBar(props: { percent: number }) {
       </For>
     </text>
   );
+}
+
+/** Slightly lighter than the theme's muted text, which is hard to read here. */
+export function labelColor(theme: ResolvedTheme): RGBA {
+  return mix(theme.text.muted, theme.text.base, 0.25);
 }
 
 function mix(from: RGBA, to: RGBA, amount: number): RGBA {
@@ -114,7 +120,6 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
 export function SessionCard(props: { sessionID: string; prices: Prices }) {
   const context = usePlugin();
   const data = context.data;
-  const labelColor = () => mix(context.theme.text.muted, context.theme.text.base, 0.25);
 
   const model = createMemo(() => {
     const ref = data.session.get(props.sessionID)?.model;
@@ -167,7 +172,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
               </text>
             }
             right={
-              <text fg={labelColor()}>
+              <text fg={labelColor(context.theme)}>
                 <span style={{ fg: context.theme.hue.accent[500] }}>{effortDots(current().effort ?? "") ?? ""}</span>
                 {current().effort ? ` ${current().effort}` : ""}
               </text>
@@ -179,7 +184,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
         {(line) => (
           <Row
             left={
-              <text fg={labelColor()}>
+              <text fg={labelColor(context.theme)}>
                 <span style={{ fg: line.color }}>{line.icon}</span>
                 {` ${line.label}`}
               </text>
@@ -191,7 +196,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
       <Show when={cost()}>
         {(current) => (
           <Row
-            left={<text fg={labelColor()}>{current().estimated ? "$ list price" : "$ cost"}</text>}
+            left={<text fg={labelColor(context.theme)}>{current().estimated ? "$ list price" : "$ cost"}</text>}
             right={
               <text fg={context.theme.text.feedback.success.base}>
                 <b>{`${current().estimated ? "\u2248 " : ""}${formatDollars(current().dollars)}`}</b>
@@ -202,7 +207,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
       </Show>
       <Show when={replies().length > 1}>
         <text fg={context.theme.text.feedback.error.base}>{sparkline(replies(), SCROLL_WIDTH)}</text>
-        <text fg={labelColor()}>output per reply</text>
+        <text fg={labelColor(context.theme)}>output per reply</text>
       </Show>
     </Card>
   );

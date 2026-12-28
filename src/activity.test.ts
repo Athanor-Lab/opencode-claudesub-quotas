@@ -1,0 +1,80 @@
+import type { OpenCodeEvent } from "@opencode/client";
+import { expect, test } from "bun:test";
+import { createActivityTracker, pathOf, speedOf, targetOf } from "./activity.js";
+import { formatElapsed, truncateEnd, truncateStart } from "./format.js";
+
+const S = "ses_1";
+
+function follow(...events: Array<[type: string, data?: object, atMs?: number]>) {
+  const tracker = createActivityTracker();
+  for (const [type, data, atMs] of events) {
+    tracker.handle({ type, data: { sessionID: S, ...data } } as unknown as OpenCodeEvent, atMs ?? 0);
+  }
+  return tracker.get(S)!;
+}
+
+test("counts reasoning and reply while they stream", () => {
+  const start: [string, object?][] = [
+    ["session.execution.started"],
+    ["session.reasoning.started"],
+    ["session.reasoning.delta", { delta: "12345678" }],
+  ];
+  expect(follow(...start).stream).toEqual({ kind: "reasoning", chars: 8, sinceMs: 0 });
+  expect(follow(...start, ["session.reasoning.ended"]).stream).toBeNull();
+  expect(follow(...start, ["session.text.delta", { delta: "abc" }]).stream).toEqual({ kind: "reply", chars: 3, sinceMs: 0 });
+});
+
+test("finds the file while its input is still streaming", () => {
+  const { tools } = follow(
+    ["session.tool.input.started", { id: "a", name: "write" }],
+    ["session.tool.input.delta", { id: "a", delta: '{"path":"src/a' }],
+    ["session.tool.input.delta", { id: "a", delta: '.ts","content":"hello' }],
+  );
+  expect(tools[0]!.input).toBeNull();
+  expect(tools[0]!.chars).toBe(35);
+  expect(pathOf(tools[0]!)).toBe("src/a.ts");
+});
+
+test("lists a written file once, with the size of the new text", () => {
+  const write = (id: string, content: string): [string, object][] => [
+    ["session.tool.input.started", { id, name: "write" }],
+    ["session.tool.called", { id, input: { path: "a.ts", content } }],
+    ["session.tool.success", { id }],
+  ];
+  const activity = follow(...write("a", "x".repeat(40)), ...write("b", "x".repeat(80)));
+  expect(activity.tools).toEqual([]);
+  expect(activity.files).toEqual([{ path: "a.ts", tokens: 20, failed: false, atMs: 0 }]);
+});
+
+test("a turn that starts or stops has no tools running", () => {
+  const started: [string, object][] = [
+    ["session.tool.input.started", { id: "a", name: "shell" }],
+    ["session.tool.called", { id: "a", input: { command: "bun  test\n" } }],
+  ];
+  expect(targetOf(follow(...started).tools[0]!)).toBe("bun test");
+  expect(follow(...started, ["session.execution.interrupted"]).tools).toEqual([]);
+  expect(follow(...started, ["session.execution.started"]).tools).toEqual([]);
+});
+
+test("reads the file from a patch", () => {
+  const { tools } = follow(
+    ["session.tool.input.started", { id: "a", name: "patch" }],
+    ["session.tool.called", { id: "a", input: { patchText: "*** Begin Patch\n*** Update File: b.ts\n@@" } }],
+  );
+  expect(pathOf(tools[0]!)).toBe("b.ts");
+});
+
+test("speedOf fills the gaps with zeros", () => {
+  const activity = follow(
+    ["session.text.delta", { delta: "ab" }, 1_000],
+    ["session.text.delta", { delta: "c" }, 1_200],
+    ["session.text.delta", { delta: "defg" }, 2_100],
+  );
+  expect(speedOf(activity, 4, 2_100)).toEqual([0, 3, 0, 4]);
+});
+
+test("formats times and long names", () => {
+  expect([-5, 900, 61_000, 3_700_000].map(formatElapsed)).toEqual(["0s", "0s", "1m 01s", "1h 01m"]);
+  expect(truncateStart("src/very/long.ts", 8)).toBe("\u2026long.ts");
+  expect(truncateEnd("shell bun test", 8)).toBe("shell b\u2026");
+});

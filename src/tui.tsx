@@ -1,6 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import { Plugin } from "@opencode/plugin/tui";
 import { createSignal } from "solid-js";
+import { ActivityCard } from "./activity-card.js";
+import { createActivityTracker } from "./activity.js";
 import { refresh } from "./cache.js";
 import { PlanCard, SessionCard } from "./cards.js";
 import { renderPanel } from "./format.js";
@@ -44,13 +46,22 @@ export default Plugin.define({
     void loadPrices().then(setPrices);
     poll();
     const timer = setInterval(poll, TICK_MS);
-    const unsubscribe = context.data.on("session.execution.succeeded", () => {
-      if (settings.refreshSeconds === 0) void update(MESSAGE_MODE_MIN_AGE_MS);
+    const tracker = createActivityTracker();
+    const unsubscribe = context.data.listen(({ details }) => {
+      tracker.handle(details, Date.now());
+      if (details.type === "session.execution.succeeded" && settings.refreshSeconds === 0) {
+        void update(MESSAGE_MODE_MIN_AGE_MS);
+      }
     });
 
     context.ui.slot({
       append: "sidebar.content",
-      render: (input) => <SessionCard sessionID={input.sessionID} prices={prices()} />,
+      render: (input) => (
+        <box flexDirection="column">
+          <SessionCard sessionID={input.sessionID} prices={prices()} />
+          <ActivityCard sessionID={input.sessionID} tracker={tracker} />
+        </box>
+      ),
     });
     context.ui.slot({
       prepend: "sidebar.footer",

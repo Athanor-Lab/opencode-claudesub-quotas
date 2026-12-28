@@ -52,6 +52,27 @@ export function formatResetCountdown(resetsAt: string | null, nowMs: number): st
   return hours < 24 ? `${hours}h` : `${Math.round(hours / 24)}d`;
 }
 
+/** Formats a duration: "8s", "1m 05s", "2h 10m". */
+export function formatElapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${pad(seconds % 60)}s`;
+  return `${Math.floor(minutes / 60)}h ${pad(minutes % 60)}m`;
+}
+
+function pad(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+export function truncateEnd(text: string, width: number): string {
+  return text.length <= width ? text : `${text.slice(0, Math.max(0, width - 1))}\u2026`;
+}
+
+export function truncateStart(text: string, width: number): string {
+  return text.length <= width ? text : `\u2026${text.slice(text.length - Math.max(0, width - 1))}`;
+}
+
 export function renderBar(percent: number, width: number): string {
   const filled = Math.round((clampPercent(percent) / 100) * width);
   return "\u2588".repeat(filled) + "\u2591".repeat(width - filled);
