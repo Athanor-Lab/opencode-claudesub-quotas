@@ -13,7 +13,7 @@ import {
 } from "./format.js";
 import { barCells, EMPTY, effortDots, sparkline } from "./graphics.js";
 import { planStyle, plasmaColor } from "./plasma.js";
-import { costOf, sumTokens, type Prices } from "./session.js";
+import { costOf, newTokens, sumTokens, type Prices } from "./session.js";
 import type { QuotaRow, QuotaState } from "./types.js";
 
 // The sidebar is 38 columns wide inside its padding. The card's border and padding take 4.
@@ -216,12 +216,13 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
   const lines = createMemo(() => {
     const { feedback, base } = context.theme.text;
     const { input, output, cacheWrite, cacheRead } = totals();
+    // Cache reads come after the total because they are not part of it.
     return [
       { icon: "\u2191", label: "input", value: input, color: feedback.info.base },
       { icon: "\u2193", label: "output", value: output, color: feedback.error.base },
       { icon: "\u25c6", label: "cache write", value: cacheWrite, color: feedback.warning.base },
+      { icon: "\u03a3", label: "total", value: newTokens(totals()), color: base },
       { icon: "\u25c7", label: "cache read", value: cacheRead, color: context.theme.hue.accent[500] },
-      { icon: "\u03a3", label: "total", value: input + output + cacheWrite + cacheRead, color: base },
     ];
   });
 

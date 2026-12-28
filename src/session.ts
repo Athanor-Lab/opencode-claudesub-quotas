@@ -40,6 +40,14 @@ export function sumTokens(sessions: readonly SessionUsage[]): Totals {
 }
 
 /**
+ * Tokens read or written for the first time. Cache reads are left out: every step
+ * reads the whole conversation again, so they add up to many times its size.
+ */
+export function newTokens(totals: Totals): number {
+  return totals.input + totals.output + totals.cacheWrite;
+}
+
+/**
  * Adds up what the sessions cost. OpenCode reports 0 on a Claude plan, so those
  * are estimated from list prices. Returns null when a price is missing.
  */

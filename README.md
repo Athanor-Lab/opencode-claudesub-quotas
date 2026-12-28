@@ -8,8 +8,8 @@ Shows your Claude subscription limits, the session's token usage and what the ag
 │ ↑ input                       212 │
 │ ↓ output                  107,207 │
 │ ◆ cache write             610,957 │
+│ Σ total                   718,376 │
 │ ◇ cache read           18,751,654 │
-│ Σ total                19,470,030 │
 │ $ list price              ≈ $8.95 │
 │ ▁▁▁▁▂▁▂▃▂▂▁▂▁▁▁▁▁▁▁▁▂▁█▅▁▁▁▂▁▁▁▂▃ │
 │ output per reply                  │
@@ -19,7 +19,7 @@ Shows your Claude subscription limits, the session's token usage and what the ag
 │   ▁▂▄▅▇▆▅▇█▇▆▅▇▅▆▇▆▅     ~540 tok │
 │ ✓ notes/a.txt              ~6 tok │
 │ ⚙ Sleep then write file      ⠹ 8s │
-│   general · shell sleep…  Σ 7,663 │
+│   general · shell slee… 7,663 tok │
 ╰───────────────────────────────────╯
 ╭─ Claude plan ──────────────────────╮
 │ Plan                       ✦ Ultra │
@@ -39,7 +39,7 @@ Shows your Claude subscription limits, the session's token usage and what the ag
 
 The plan comes from the login Claude Code saved, which still uses the names from before October 30, 2026: Max 20x is shown as Ultra and Max 5x as Max. It is left out with `CLAUDE_CODE_OAUTH_TOKEN`.
 
-**Session** adds up the tokens of the session and its subagents. Output includes reasoning. On a Claude plan OpenCode reports no cost, so the card estimates it from the list prices in `~/.claude/pricing.tsv`, one model per line with tab-separated dollars per token:
+**Session** adds up the tokens of the session and its subagents. Output includes reasoning. The total, here and for each subagent, leaves out cache reads: every step reads the whole conversation again, so they add up to many times its size. On a Claude plan OpenCode reports no cost, so the card estimates it from the list prices in `~/.claude/pricing.tsv`, one model per line with tab-separated dollars per token:
 
 ```text
 claude-opus-5-6	0.000004	0.00002	0.000005	0.0000002

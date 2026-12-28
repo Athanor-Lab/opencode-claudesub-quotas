@@ -5,7 +5,7 @@ import { estimateTokens, pathOf, speedOf, targetOf, type ActivityTracker, type T
 import { Card, labelColor, Row, SCROLL_WIDTH } from "./cards.js";
 import { formatElapsed, formatNumber, truncateEnd, truncateStart } from "./format.js";
 import { sparkline, spinner } from "./graphics.js";
-import { sumTokens } from "./session.js";
+import { newTokens, sumTokens } from "./session.js";
 
 const FRAME_MS = 125;
 const MAX_TOOLS = 3;
@@ -117,7 +117,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
       const { busy, idle, created, updated } = session.time;
       const elapsed = formatElapsed((running ? time : (idle ?? updated)) - (busy ?? created));
       const failed = session.outcome === "failed" || session.outcome === "interrupted";
-      const totals = sumTokens([{ modelName: "", tokens: session.tokens, cost: 0 }]);
+      const tokens = newTokens(sumTokens([{ modelName: "", tokens: session.tokens, cost: 0 }]));
       return [
         {
           agentID: id,
@@ -132,7 +132,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
           icon: " ",
           tone: "label",
           text: [session.agent, running ? currentStep(id) : failed ? session.outcome : "done"].filter(Boolean).join(" \u00b7 "),
-          right: `\u03a3 ${formatNumber(totals.input + totals.output + totals.cacheWrite + totals.cacheRead)}`,
+          right: `${formatNumber(tokens)} tok`,
           rightTone: "label",
         },
       ];

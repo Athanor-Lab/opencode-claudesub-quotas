@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { barCells, effortDots, sparkline } from "./graphics.js";
-import { costOf, parsePrices, sumTokens } from "./session.js";
+import { costOf, newTokens, parsePrices, sumTokens } from "./session.js";
 
 const PRICES = parsePrices("claude-opus-5-6\t0.000004\t0.00002\t0.000005\t2E-7\nbroken\tx\n");
 const usage = (modelName: string, cost = 0) => ({
@@ -16,6 +16,10 @@ test("sumTokens adds reasoning to output and includes subagents", () => {
     cacheWrite: 400_000,
     cacheRead: 20_000_000,
   });
+});
+
+test("newTokens leaves cache reads out", () => {
+  expect(newTokens(sumTokens([usage("Opus 5.6")]))).toBe(2_200_000);
 });
 
 test("costOf estimates plan sessions and keeps reported costs", () => {
