@@ -114,6 +114,7 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
 export function SessionCard(props: { sessionID: string; prices: Prices }) {
   const context = usePlugin();
   const data = context.data;
+  const labelColor = () => mix(context.theme.text.muted, context.theme.text.base, 0.25);
 
   const model = createMemo(() => {
     const ref = data.session.get(props.sessionID)?.model;
@@ -166,7 +167,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
               </text>
             }
             right={
-              <text fg={context.theme.text.muted}>
+              <text fg={labelColor()}>
                 <span style={{ fg: context.theme.hue.accent[500] }}>{effortDots(current().effort ?? "") ?? ""}</span>
                 {current().effort ? ` ${current().effort}` : ""}
               </text>
@@ -178,7 +179,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
         {(line) => (
           <Row
             left={
-              <text fg={context.theme.text.muted}>
+              <text fg={labelColor()}>
                 <span style={{ fg: line.color }}>{line.icon}</span>
                 {` ${line.label}`}
               </text>
@@ -190,7 +191,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
       <Show when={cost()}>
         {(current) => (
           <Row
-            left={<text fg={context.theme.text.muted}>{current().estimated ? "$ list price" : "$ cost"}</text>}
+            left={<text fg={labelColor()}>{current().estimated ? "$ list price" : "$ cost"}</text>}
             right={
               <text fg={context.theme.text.feedback.success.base}>
                 <b>{`${current().estimated ? "\u2248 " : ""}${formatDollars(current().dollars)}`}</b>
@@ -201,7 +202,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
       </Show>
       <Show when={replies().length > 1}>
         <text fg={context.theme.text.feedback.error.base}>{sparkline(replies(), SCROLL_WIDTH)}</text>
-        <text fg={context.theme.text.muted}>output per reply</text>
+        <text fg={labelColor()}>output per reply</text>
       </Show>
     </Card>
   );
