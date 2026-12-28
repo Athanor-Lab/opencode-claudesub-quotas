@@ -16,7 +16,7 @@ const SCROLL_WIDTH = WIDTH - 1;
 function Card(props: { title: string; children: JSX.Element }) {
   const context = usePlugin();
   // The theme's border color is too close to the sidebar background.
-  const borderColor = () => mix(context.theme.text.muted, context.theme.text.base, 0.5);
+  const borderColor = () => mix(context.theme.text.muted, context.theme.text.base, 0.35);
   return (
     <box
       border
