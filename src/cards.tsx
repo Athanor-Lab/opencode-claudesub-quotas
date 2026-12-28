@@ -157,9 +157,7 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
                 </text>
               }
             />
-            <Show when={row.percent > 0}>
-              <GradientBar percent={row.percent} />
-            </Show>
+            <GradientBar percent={row.percent} />
           </box>
         )}
       </For>

@@ -25,8 +25,9 @@ Shows your Claude subscription limits, the session's token usage and what the ag
 │ Plan                       ✦ Ultra │
 │                                    │
 │ Weekly · all models            77% │
-│ ■■■■■■■■■■■■■■■■■■■■■■■■■■⬝⬝⬝⬝⬝⬝⬝⬝ │
+│ ██████████████████████████▏⬝⬝⬝⬝⬝⬝⬝ │
 │ Weekly · Fable                  0% │
+│ ⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝ │
 │                                    │
 │ ↻ resets in 13h          Tue 12:00 │
 ╰────────────────────────────────────╯

@@ -24,11 +24,11 @@ test("costOf estimates plan sessions and keeps reported costs", () => {
   expect(costOf([usage("Unknown")], PRICES)).toBeNull();
 });
 
-test("barCells rounds the last cell to a half square", () => {
-  expect(barCells(0, 4).join("")).toBe("\u2b1d\u2b1d\u2b1d\u2b1d");
-  expect(barCells(100, 4).join("")).toBe("\u25a0\u25a0\u25a0\u25a0");
-  expect(barCells(50, 3).join("")).toBe("\u25a0\u25aa\u2b1d");
-  expect(barCells(0.1, 4).join("")).toBe("\u25aa\u2b1d\u2b1d\u2b1d");
+test("barCells fills in eighths and dots the rest", () => {
+  expect(barCells(0, 4).join("")).toBe("⬝⬝⬝⬝");
+  expect(barCells(100, 4).join("")).toBe("████");
+  expect(barCells(50, 3).join("")).toBe("█▌⬝");
+  expect(barCells(0.1, 4).join("")).toBe("▏⬝⬝⬝");
 });
 
 test("sparkline scales to the highest shown value", () => {
