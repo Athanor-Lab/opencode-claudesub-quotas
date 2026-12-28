@@ -31,6 +31,13 @@ test("barCells fills in eighths and dots the rest", () => {
   expect(barCells(0.1, 4).join("")).toBe("▏⬝⬝⬝");
 });
 
+test("barCells rounds the start, and the end only at 100%", () => {
+  expect(barCells(50, 4, true).join("")).toBe("\ue0b6█⬝⬝");
+  expect(barCells(100, 4, true).join("")).toBe("\ue0b6██\ue0b4");
+  expect(barCells(0, 4, true).join("")).toBe("⬝⬝⬝⬝");
+  expect(barCells(10, 4, true).join("")).toBe("▍⬝⬝⬝");
+});
+
 test("sparkline scales to the highest shown value", () => {
   expect(sparkline([100, 0, 4, 8], 3)).toBe("▁▄█");
   expect(sparkline([], 3)).toBe("");

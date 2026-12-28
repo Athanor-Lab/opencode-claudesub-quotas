@@ -64,7 +64,7 @@ function GradientBar(props: { percent: number }) {
   });
   return (
     <text>
-      <For each={barCells(props.percent, WIDTH)}>
+      <For each={barCells(props.percent, WIDTH, context.options["rounded"] !== false)}>
         {(cell, index) => (
           <span style={{ fg: cell === EMPTY ? context.theme.text.muted : colors()[index()]! }}>{cell}</span>
         )}

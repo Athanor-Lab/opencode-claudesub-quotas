@@ -63,13 +63,21 @@ Clone the repository, then add its path to `~/.config/opencode/cli.json`:
 
 There is no build step: OpenCode loads the TypeScript source.
 
-To keep the plan's name still, pass the `animate` option:
+Both options are on by default:
 
 ```json
 {
-  "plugins": [{ "package": "/path/to/opencode-claudesub-quotas", "options": { "animate": false } }]
+  "plugins": [
+    {
+      "package": "/path/to/opencode-claudesub-quotas",
+      "options": { "animate": false, "rounded": false }
+    }
+  ]
 }
 ```
+
+- `animate` moves the colors of the plan's name.
+- `rounded` rounds the ends of the bars. Turn it off if your font has no Powerline glyphs.
 
 ## Commands
 
