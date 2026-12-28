@@ -36,6 +36,12 @@ describe("parseUsage", () => {
     expect(rows?.map((row) => row.label)).toEqual(["5-hour limit", "Weekly \u00b7 all models"]);
   });
 
+  test("puts the 5-hour limit first wherever it comes", () => {
+    const limit = (kind: string, group: string) => ({ kind, group, percent: 1, resets_at: RESET });
+    const rows = parseUsage({ limits: [limit("weekly_all", "weekly"), limit("weekly_scoped", "weekly"), limit("session", "session")] });
+    expect(rows?.map((row) => row.label)).toEqual(["5-hour limit", "Weekly · all models", "Weekly scoped"]);
+  });
+
   test("falls back to the per-window fields without a list", () => {
     const rows = parseUsage({
       five_hour: { utilization: 95, resets_at: RESET },

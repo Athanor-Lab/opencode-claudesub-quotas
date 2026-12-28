@@ -3,11 +3,12 @@ import type { QuotaRow, Severity } from "./types.js";
 
 type Json = Record<string, unknown>;
 
+const FIVE_HOUR = "5-hour limit";
 const WEEKLY_ALL = "Weekly \u00b7 all models";
 
 /** Per-window fields, used when the response has no `limits` entry for them. */
 const BUCKETS: ReadonlyArray<readonly [key: string, label: string]> = [
-  ["five_hour", "5-hour limit"],
+  ["five_hour", FIVE_HOUR],
   ["seven_day", WEEKLY_ALL],
   ["seven_day_opus", "Weekly \u00b7 Opus"],
   ["seven_day_sonnet", "Weekly \u00b7 Sonnet"],
@@ -28,11 +29,13 @@ export function parseUsage(body: unknown): QuotaRow[] | null {
 
   if (rows.length === 0) {
     rows.push(...BUCKETS.flatMap(([key, label]) => fromBucket(key, label, body[key]) ?? []));
-  } else if (!rows.some((row) => row.label === "5-hour limit")) {
-    const session = fromBucket("five_hour", "5-hour limit", body["five_hour"]);
-    if (session) rows.unshift(session);
+  } else if (!rows.some((row) => row.label === FIVE_HOUR)) {
+    const session = fromBucket("five_hour", FIVE_HOUR, body["five_hour"]);
+    if (session) rows.push(session);
   }
 
+  // The 5-hour limit runs out first, so it always comes first.
+  rows.sort((left, right) => Number(right.label === FIVE_HOUR) - Number(left.label === FIVE_HOUR));
   return rows.length > 0 ? rows : null;
 }
 
@@ -63,7 +66,7 @@ function fromBucket(key: string, label: string, bucket: unknown): QuotaRow | nul
 }
 
 function labelOf(kind: string, group: unknown, scope: unknown): string {
-  if (group === "session" || kind === "session" || kind === "five_hour") return "5-hour limit";
+  if (group === "session" || kind === "session" || kind === "five_hour") return FIVE_HOUR;
   if (kind === "weekly_all") return WEEKLY_ALL;
 
   const name = isObject(scope) ? (nameOf(scope["model"]) ?? nameOf(scope["surface"])) : null;

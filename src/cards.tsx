@@ -3,7 +3,7 @@ import { usePlugin } from "@opencode/plugin/tui";
 import type { ResolvedTheme } from "@opencode/theme/tui";
 import { RGBA } from "@opentui/core";
 import type { JSX } from "@opentui/solid";
-import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
 import {
   errorText,
   formatDollars,
@@ -11,15 +11,13 @@ import {
   formatResetCountdown,
   formatResetDay,
 } from "./format.js";
-import { barCells, EMPTY, effortDots, frameBottom, frameTop, sparkline } from "./graphics.js";
+import { barCells, EMPTY, effortDots, FULL, ROUND_END, ROUND_START, sparkline } from "./graphics.js";
 import { planStyle, plasmaColor } from "./plasma.js";
 import { costOf, newTokens, sumTokens, type Prices } from "./session.js";
 import type { QuotaRow, QuotaState } from "./types.js";
 
 // The sidebar is 38 columns wide inside its padding. The card's border and padding take 4.
 const WIDTH = 34;
-// Each limit has its own frame, which takes 4 more.
-const BAR_WIDTH = WIDTH - 4;
 const RECENT_MS = 10 * 60_000;
 const PLASMA_FRAME_MS = 100;
 // The scrolling part of the sidebar keeps one more column for its scrollbar.
@@ -53,25 +51,33 @@ export function Row(props: { left: JSX.Element; right: JSX.Element }) {
   );
 }
 
-/** A bar that shifts from green to yellow to red along its length. */
-function GradientBar(props: { percent: number }) {
+/** A pill that fills from green to yellow to red. Both ends stay round at any percentage. */
+function LimitBar(props: { percent: number }) {
   const context = usePlugin();
+  const track = () => mix(context.theme.background.raised.max, context.theme.text.muted, 0.12);
   const colors = createMemo(() => {
     const { success, warning, error } = context.theme.text.feedback;
-    return Array.from({ length: BAR_WIDTH }, (_, cell) => {
-      const position = (cell / (BAR_WIDTH - 1)) * 2;
+    return Array.from({ length: WIDTH }, (_, cell) => {
+      const position = (cell / (WIDTH - 1)) * 2;
       return position < 1
         ? mix(success.base, warning.base, position)
         : mix(warning.base, error.base, position - 1);
     });
   });
+  const cells = createMemo(() => {
+    const rounded = context.options["rounded"] !== false;
+    return barCells(props.percent, WIDTH).map((text, index) => {
+      const color = colors()[index]!;
+      if (rounded && index === 0) return { text: ROUND_START, fg: text === EMPTY ? track() : color };
+      if (rounded && index === WIDTH - 1) return { text: ROUND_END, fg: text === FULL ? color : track() };
+      return { text, fg: text === EMPTY ? context.theme.text.muted : color, bg: track() };
+    });
+  });
   return (
     <text>
-      <For each={barCells(props.percent, BAR_WIDTH, context.options["rounded"] !== false)}>
-        {(cell, index) => (
-          <span style={{ fg: cell === EMPTY ? context.theme.text.muted : colors()[index()]! }}>{cell}</span>
-        )}
-      </For>
+      <Index each={cells()}>
+        {(cell) => <span style={{ fg: cell().fg, bg: cell().bg ?? "transparent" }}>{cell().text}</span>}
+      </Index>
     </text>
   );
 }
@@ -120,45 +126,14 @@ function PlanName(props: { plan: string }) {
   );
 }
 
-/** One limit in its own frame: the name and percentage sit on the top edge. */
-function LimitFrame(props: { row: QuotaRow; reset: string }) {
-  const context = usePlugin();
-  const percentColor = () => {
-    const { feedback, base } = context.theme.text;
-    if (props.row.severity === "critical") return feedback.error.base;
-    return props.row.severity === "warning" ? feedback.warning.base : base;
-  };
-  const edge = () => context.theme.text.muted;
-  const top = createMemo(() => frameTop(props.row.label, `${Math.round(props.row.percent)}%`, WIDTH));
-  const bottom = createMemo(() => frameBottom(props.reset, WIDTH));
-  return (
-    <box flexDirection="column">
-      <text fg={edge()}>
-        {top().start}
-        <span style={{ fg: context.theme.text.base }}>{top().label}</span>
-        {top().line}
-        <span style={{ fg: percentColor() }}>
-          <b>{top().value}</b>
-        </span>
-        {top().end}
-      </text>
-      <box flexDirection="row">
-        <text fg={edge()}>{"\u2502 "}</text>
-        <GradientBar percent={props.row.percent} />
-        <text fg={edge()}>{" \u2502"}</text>
-      </box>
-      <text fg={edge()}>
-        {bottom().start}
-        <span style={{ fg: labelColor(context.theme) }}>{bottom().note}</span>
-        {bottom().end}
-      </text>
-    </box>
-  );
-}
-
 export function PlanCard(props: { state: QuotaState; now: number }) {
   const context = usePlugin();
   const label = () => labelColor(context.theme);
+  const percentColor = (row: QuotaRow) => {
+    const { feedback, base } = context.theme.text;
+    if (row.severity === "critical") return feedback.error.base;
+    return row.severity === "warning" ? feedback.warning.base : base;
+  };
   // Limits that reset together share one line at the bottom.
   const sharedReset = createMemo(() => {
     const [first, ...others] = props.state.rows;
@@ -181,10 +156,24 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
       </Show>
       <For each={props.state.rows}>
         {(row) => (
-          <LimitFrame
-            row={row}
-            reset={sharedReset() ? "" : `\u21bb ${formatResetCountdown(row.resetsAt, props.now)}`}
-          />
+          <box flexDirection="column">
+            <Row
+              left={
+                <text fg={context.theme.text.base}>
+                  {row.label}
+                  <span style={{ fg: label() }}>
+                    {sharedReset() ? "" : ` \u21bb ${formatResetCountdown(row.resetsAt, props.now)}`}
+                  </span>
+                </text>
+              }
+              right={
+                <text fg={percentColor(row)}>
+                  <b>{`${Math.round(row.percent)}%`}</b>
+                </text>
+              }
+            />
+            <LimitBar percent={row.percent} />
+          </box>
         )}
       </For>
       <Show when={sharedReset()}>
