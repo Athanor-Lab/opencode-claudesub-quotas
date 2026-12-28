@@ -1,4 +1,4 @@
-import { clampPercent } from "./format.js";
+import { clampPercent, truncateEnd } from "./format.js";
 
 export const EMPTY = "\u2b1d";
 const ROUND_START = "\ue0b6";
@@ -20,6 +20,20 @@ export function barCells(percent: number, width: number, rounded = false): strin
   if (rounded && eighths >= 8) cells[0] = ROUND_START;
   if (rounded && eighths === width * 8) cells[width - 1] = ROUND_END;
   return cells;
+}
+
+/** The top edge of a frame with a label on the left and a value on the right. */
+export function frameTop(label: string, value: string, width: number) {
+  // "\u256d\u2500 " + label + " " + line + " " + value + " \u2500\u256e"
+  const room = width - 8 - value.length;
+  const shown = truncateEnd(label, room);
+  return { start: "\u256d\u2500 ", label: shown, line: ` ${"\u2500".repeat(room - shown.length)} `, value, end: " \u2500\u256e" };
+}
+
+/** The bottom edge of a frame, with an optional note on the right. */
+export function frameBottom(note: string, width: number) {
+  const shown = note ? ` ${note} ` : "";
+  return { start: `\u2570${"\u2500".repeat(width - 3 - shown.length)}`, note: shown, end: "\u2500\u256f" };
 }
 
 /** Draws the last `width` values as columns, scaled to the highest one. */

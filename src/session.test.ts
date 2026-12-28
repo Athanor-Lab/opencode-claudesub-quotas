@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { barCells, effortDots, sparkline } from "./graphics.js";
+import { barCells, effortDots, frameBottom, frameTop, sparkline } from "./graphics.js";
 import { costOf, newTokens, parsePrices, sumTokens } from "./session.js";
 
 const PRICES = parsePrices("claude-opus-5-6\t0.000004\t0.00002\t0.000005\t2E-7\nbroken\tx\n");
@@ -40,6 +40,15 @@ test("barCells rounds the start, and the end only at 100%", () => {
   expect(barCells(100, 4, true).join("")).toBe("\ue0b6██\ue0b4");
   expect(barCells(0, 4, true).join("")).toBe("⬝⬝⬝⬝");
   expect(barCells(10, 4, true).join("")).toBe("▍⬝⬝⬝");
+});
+
+test("frames keep their width with long labels and notes", () => {
+  const top = (label: string, value: string) => Object.values(frameTop(label, value, 34)).join("");
+  const bottom = (note: string) => Object.values(frameBottom(note, 34)).join("");
+  expect(top("Weekly · all models", "77%")).toBe("╭─ Weekly · all models ──── 77% ─╮");
+  for (const edge of [top("Weekly · a very long model name", "100%"), top("5-hour limit", "0%"), bottom(""), bottom("↻ 13h")]) {
+    expect(edge).toHaveLength(34);
+  }
 });
 
 test("sparkline scales to the highest shown value", () => {

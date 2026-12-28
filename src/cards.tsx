@@ -11,13 +11,16 @@ import {
   formatResetCountdown,
   formatResetDay,
 } from "./format.js";
-import { barCells, EMPTY, effortDots, sparkline } from "./graphics.js";
+import { barCells, EMPTY, effortDots, frameBottom, frameTop, sparkline } from "./graphics.js";
 import { planStyle, plasmaColor } from "./plasma.js";
 import { costOf, newTokens, sumTokens, type Prices } from "./session.js";
 import type { QuotaRow, QuotaState } from "./types.js";
 
 // The sidebar is 38 columns wide inside its padding. The card's border and padding take 4.
 const WIDTH = 34;
+// Each limit has its own frame, which takes 4 more.
+const BAR_WIDTH = WIDTH - 4;
+const RECENT_MS = 10 * 60_000;
 const PLASMA_FRAME_MS = 100;
 // The scrolling part of the sidebar keeps one more column for its scrollbar.
 export const SCROLL_WIDTH = WIDTH - 1;
@@ -55,8 +58,8 @@ function GradientBar(props: { percent: number }) {
   const context = usePlugin();
   const colors = createMemo(() => {
     const { success, warning, error } = context.theme.text.feedback;
-    return Array.from({ length: WIDTH }, (_, cell) => {
-      const position = (cell / (WIDTH - 1)) * 2;
+    return Array.from({ length: BAR_WIDTH }, (_, cell) => {
+      const position = (cell / (BAR_WIDTH - 1)) * 2;
       return position < 1
         ? mix(success.base, warning.base, position)
         : mix(warning.base, error.base, position - 1);
@@ -64,7 +67,7 @@ function GradientBar(props: { percent: number }) {
   });
   return (
     <text>
-      <For each={barCells(props.percent, WIDTH, context.options["rounded"] !== false)}>
+      <For each={barCells(props.percent, BAR_WIDTH, context.options["rounded"] !== false)}>
         {(cell, index) => (
           <span style={{ fg: cell === EMPTY ? context.theme.text.muted : colors()[index()]! }}>{cell}</span>
         )}
@@ -117,18 +120,55 @@ function PlanName(props: { plan: string }) {
   );
 }
 
+/** One limit in its own frame: the name and percentage sit on the top edge. */
+function LimitFrame(props: { row: QuotaRow; reset: string }) {
+  const context = usePlugin();
+  const percentColor = () => {
+    const { feedback, base } = context.theme.text;
+    if (props.row.severity === "critical") return feedback.error.base;
+    return props.row.severity === "warning" ? feedback.warning.base : base;
+  };
+  const edge = () => context.theme.text.muted;
+  const top = createMemo(() => frameTop(props.row.label, `${Math.round(props.row.percent)}%`, WIDTH));
+  const bottom = createMemo(() => frameBottom(props.reset, WIDTH));
+  return (
+    <box flexDirection="column">
+      <text fg={edge()}>
+        {top().start}
+        <span style={{ fg: context.theme.text.base }}>{top().label}</span>
+        {top().line}
+        <span style={{ fg: percentColor() }}>
+          <b>{top().value}</b>
+        </span>
+        {top().end}
+      </text>
+      <box flexDirection="row">
+        <text fg={edge()}>{"\u2502 "}</text>
+        <GradientBar percent={props.row.percent} />
+        <text fg={edge()}>{" \u2502"}</text>
+      </box>
+      <text fg={edge()}>
+        {bottom().start}
+        <span style={{ fg: labelColor(context.theme) }}>{bottom().note}</span>
+        {bottom().end}
+      </text>
+    </box>
+  );
+}
+
 export function PlanCard(props: { state: QuotaState; now: number }) {
   const context = usePlugin();
   const label = () => labelColor(context.theme);
-  const percentColor = (row: QuotaRow) => {
-    const { feedback, base } = context.theme.text;
-    if (row.severity === "critical") return feedback.error.base;
-    return row.severity === "warning" ? feedback.warning.base : base;
-  };
   // Limits that reset together share one line at the bottom.
   const sharedReset = createMemo(() => {
     const [first, ...others] = props.state.rows;
     return first?.resetsAt && others.every((row) => row.resetsAt === first.resetsAt) ? first.resetsAt : null;
+  });
+  // Being rate limited doesn't matter while the numbers are recent.
+  const error = createMemo(() => {
+    const { error: reason, fetchedAtMs } = props.state;
+    const recent = fetchedAtMs !== null && props.now - fetchedAtMs < RECENT_MS;
+    return reason === "rate_limited" && recent ? null : reason;
   });
   return (
     <Card title="Claude plan">
@@ -141,24 +181,10 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
       </Show>
       <For each={props.state.rows}>
         {(row) => (
-          <box flexDirection="column">
-            <Row
-              left={
-                <text fg={context.theme.text.base}>
-                  {row.label}
-                  <span style={{ fg: label() }}>
-                    {sharedReset() ? "" : ` \u21bb ${formatResetCountdown(row.resetsAt, props.now)}`}
-                  </span>
-                </text>
-              }
-              right={
-                <text fg={percentColor(row)}>
-                  <b>{`${Math.round(row.percent)}%`}</b>
-                </text>
-              }
-            />
-            <GradientBar percent={row.percent} />
-          </box>
+          <LimitFrame
+            row={row}
+            reset={sharedReset() ? "" : `\u21bb ${formatResetCountdown(row.resetsAt, props.now)}`}
+          />
         )}
       </For>
       <Show when={sharedReset()}>
@@ -171,8 +197,8 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
           </box>
         )}
       </Show>
-      <Show when={props.state.error}>
-        {(error) => <text fg={context.theme.text.feedback.warning.base}>{errorText(error())}</text>}
+      <Show when={error()}>
+        {(reason) => <text fg={context.theme.text.feedback.warning.base}>{errorText(reason())}</text>}
       </Show>
       <Show when={!props.state.error && props.state.rows.length === 0}>
         <text fg={label()}>Loading...</text>
