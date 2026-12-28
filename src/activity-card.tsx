@@ -9,7 +9,6 @@ import { sumTokens } from "./session.js";
 
 const FRAME_MS = 125;
 const MAX_TOOLS = 3;
-const MAX_AGENTS = 4;
 const SPEED_WIDTH = 18;
 
 type Tone = "info" | "warning" | "success" | "error" | "label";
@@ -22,6 +21,8 @@ interface Line {
   rightTone: Tone;
   /** Keeps the end of the text when it doesn't fit, for paths. */
   path?: boolean;
+  /** The subagent to open on click. */
+  agentID?: string;
 }
 
 /** Shows what the session and its subagents are doing, live. */
@@ -29,6 +30,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   const context = usePlugin();
   const { session: sessions } = context.data;
   const [now, setNow] = createSignal(Date.now());
+  const [hoveredID, setHoveredID] = createSignal<string>();
 
   // Turns are not enough: a background agent that finishes starts a new one.
   const lastPromptMs = createMemo(
@@ -102,10 +104,13 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   }
 
   function agentLines(time: number): Line[] {
-    const shown = agents().filter((id) => isRunning(id) || (sessions.get(id)?.time.created ?? 0) >= lastPromptMs());
+    const shown = agents().filter((id) => {
+      const times = sessions.get(id)?.time;
+      return isRunning(id) || (times !== undefined && (times.idle ?? times.updated) >= lastPromptMs());
+    });
     const ordered = [...shown.filter(isRunning), ...shown.filter((id) => !isRunning(id)).reverse()];
 
-    const result = ordered.slice(0, MAX_AGENTS).flatMap((id): Line[] => {
+    return ordered.flatMap((id): Line[] => {
       const session = sessions.get(id);
       if (!session) return [];
       const running = isRunning(id);
@@ -115,6 +120,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
       const totals = sumTokens([{ modelName: "", tokens: session.tokens, cost: 0 }]);
       return [
         {
+          agentID: id,
           icon: "\u2699",
           tone: "warning",
           text: session.title ?? "subagent",
@@ -122,6 +128,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
           rightTone: running ? "info" : failed ? "error" : "success",
         },
         {
+          agentID: id,
           icon: " ",
           tone: "label",
           text: [session.agent, running ? currentStep(id) : failed ? session.outcome : "done"].filter(Boolean).join(" \u00b7 "),
@@ -130,8 +137,6 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
         },
       ];
     });
-    if (ordered.length > MAX_AGENTS) result.push(note(`+${ordered.length - MAX_AGENTS} more agents`));
-    return result;
   }
 
   function currentStep(id: string): string {
@@ -170,21 +175,37 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
     return line.path ? truncateStart(line.text, width) : truncateEnd(line.text, width);
   }
 
+  // Same as clicking a subagent in the transcript: selecting text doesn't open it.
+  function open(agentID: string | undefined) {
+    if (!agentID || context.renderer.getSelection()?.getSelectedText()) return;
+    context.ui.router.navigate({ type: "session", sessionID: agentID });
+  }
+
   return (
     <Show when={lines().length > 0}>
       <Card title="Activity">
         <Index each={lines()}>
-          {(line) => (
-            <Row
-              left={
-                <text fg={labelColor(context.theme)}>
-                  <span style={{ fg: color(line().tone) }}>{line().icon}</span>
-                  {` ${fit(line())}`}
-                </text>
-              }
-              right={<text fg={color(line().rightTone)}>{line().right}</text>}
-            />
-          )}
+          {(line) => {
+            const hovered = () => line().agentID !== undefined && line().agentID === hoveredID();
+            return (
+              <box
+                backgroundColor={hovered() ? context.theme.background.raised.max : "transparent"}
+                onMouseOver={() => setHoveredID(line().agentID)}
+                onMouseOut={() => setHoveredID(undefined)}
+                onMouseUp={() => open(line().agentID)}
+              >
+                <Row
+                  left={
+                    <text fg={hovered() ? context.theme.text.base : labelColor(context.theme)}>
+                      <span style={{ fg: color(line().tone) }}>{line().icon}</span>
+                      {` ${fit(line())}`}
+                    </text>
+                  }
+                  right={<text fg={color(line().rightTone)}>{line().right}</text>}
+                />
+              </box>
+            );
+          }}
         </Index>
       </Card>
     </Show>

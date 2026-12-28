@@ -47,7 +47,7 @@ claude-opus-5-6	0.000004	0.00002	0.000005	0.0000002
 
 The columns are model, input, output, cache write and cache read. Without a price for the model, the cost is left out.
 
-**Activity** appears while the session works. It shows the reasoning or reply being written with its speed, running tools, the last three files written and up to four subagents with their current step and tokens. Files and finished subagents stay until your next prompt. Counts marked with `~` are estimated from the text length.
+**Activity** appears while the session works. It shows the reasoning or reply being written with its speed, running tools, the last three files written and every subagent with its current step and tokens. Click a subagent to open its session, and press Esc to come back. Files and finished subagents stay until your next prompt. Counts marked with `~` are estimated from the text length.
 
 With the Claude Agent provider, OpenCode only learns about a file once Claude has finished writing it, so the card shows `working` until then. Replies that follow a tool call also tend to arrive in one piece. Providers that stream tool inputs show the file and its size while it is being written.
 
