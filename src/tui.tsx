@@ -2,22 +2,22 @@
 import { Plugin } from "@opencode/plugin/tui";
 import { createSignal } from "solid-js";
 import { ActivityCard } from "./activity-card.js";
-import { createActivityTracker } from "./activity.js";
-import { refresh } from "./cache.js";
+import { createActivityTracker, createReplyWatcher } from "./activity.js";
+import { readShared, refresh } from "./cache.js";
 import { PlanCard, SessionCard } from "./cards.js";
 import { renderPanel } from "./format.js";
 import { loadPrices, type Prices } from "./session.js";
 import type { QuotaState } from "./types.js";
 
 const TICK_MS = 5_000;
-const MESSAGE_MODE_POLL_MS = 5 * 60_000;
-const MESSAGE_MODE_MIN_AGE_MS = 15_000;
+const STARTUP_MAX_AGE_MS = 5 * 60_000;
+const REPLY_MIN_AGE_MS = 15_000;
 
 const REFRESH_OPTIONS = [
-  { title: "After every reply", value: 0 },
+  { title: "After every reply (default)", value: 0 },
   { title: "Every 30 seconds", value: 30 },
   { title: "Every 60 seconds", value: 60 },
-  { title: "Every 90 seconds (default)", value: 90 },
+  { title: "Every 90 seconds", value: 90 },
   { title: "Every 2 minutes", value: 120 },
   { title: "Every 5 minutes", value: 300 },
 ];
@@ -27,7 +27,7 @@ export default Plugin.define({
   setup(context) {
     // 0 seconds means "after every reply".
     const [settings, updateSettings] = context.storage.store("settings", {
-      initial: { refreshSeconds: 90 },
+      initial: { refreshSeconds: 0 },
     });
     const [state, setState] = createSignal<QuotaState>({ rows: [], plan: null, fetchedAtMs: null, error: null });
     const [now, setNow] = createSignal(Date.now());
@@ -38,19 +38,26 @@ export default Plugin.define({
       setNow(Date.now());
     }
 
-    function poll() {
-      const seconds = settings.refreshSeconds;
-      void update(seconds === 0 ? MESSAGE_MODE_POLL_MS : seconds * 1000);
+    async function tick() {
+      if (settings.refreshSeconds > 0) return update(settings.refreshSeconds * 1000);
+      // Only picks up what another terminal fetched.
+      setState(await readShared());
+      setNow(Date.now());
     }
 
     void loadPrices().then(setPrices);
-    poll();
-    const timer = setInterval(poll, TICK_MS);
+    void update(STARTUP_MAX_AGE_MS);
+    const timer = setInterval(() => void tick(), TICK_MS);
     const tracker = createActivityTracker();
+    const { session: sessions } = context.data;
+    const endsReply = createReplyWatcher(
+      (id) => sessions.get(id),
+      (id) => sessions.message.list(id).findLast((message) => message.type === "user")?.id,
+    );
     const unsubscribe = context.data.listen(({ details }) => {
       tracker.handle(details, Date.now());
-      if (details.type === "session.execution.succeeded" && settings.refreshSeconds === 0) {
-        void update(MESSAGE_MODE_MIN_AGE_MS);
+      if (settings.refreshSeconds === 0 && endsReply(details)) {
+        void update(REPLY_MIN_AGE_MS);
       }
     });
 
@@ -116,7 +123,7 @@ export default Plugin.define({
             await updateSettings((draft) => {
               draft.refreshSeconds = seconds;
             });
-            poll();
+            void tick();
           },
         },
       ],

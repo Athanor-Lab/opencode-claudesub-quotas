@@ -1,6 +1,6 @@
 import type { OpenCodeEvent } from "@opencode/client";
 import { expect, test } from "bun:test";
-import { createActivityTracker, pathOf, speedOf, targetOf } from "./activity.js";
+import { createActivityTracker, createReplyWatcher, pathOf, speedOf, targetOf } from "./activity.js";
 import { formatElapsed, truncateEnd, truncateStart } from "./format.js";
 
 const S = "ses_1";
@@ -12,6 +12,22 @@ function follow(...events: Array<[type: string, data?: object, atMs?: number]>) 
   }
   return tracker.get(S)!;
 }
+
+test("a reply ends once per prompt, and subagents don't count", () => {
+  const sessions: Record<string, { parentID?: string }> = { main: {}, agent: { parentID: "main" } };
+  let prompt = "first";
+  const watch = createReplyWatcher((id) => sessions[id], () => prompt);
+  const ends = (type: string, sessionID: string) => watch({ type, data: { sessionID } } as unknown as OpenCodeEvent);
+
+  expect(ends("session.tool.success", "main")).toBe(false);
+  expect(ends("session.execution.succeeded", "main")).toBe(true);
+  expect(ends("session.execution.succeeded", "agent")).toBe(false);
+  // The turn that answers the subagent's report.
+  expect(ends("session.execution.succeeded", "main")).toBe(false);
+  prompt = "second";
+  expect(ends("session.execution.interrupted", "main")).toBe(true);
+  expect(ends("session.execution.succeeded", "unknown")).toBe(false);
+});
 
 test("counts reasoning and reply while they stream", () => {
   const start: [string, object?][] = [

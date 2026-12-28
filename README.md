@@ -87,7 +87,7 @@ Both options are on by default:
 | --- | --- |
 | `/quota` | Shows the limits in a notification |
 | `/quota-now` | Fetches the limits right away |
-| `/quota-refresh` | Sets how often they refresh: after every reply, or every 30 seconds to 5 minutes |
+| `/quota-refresh` | Sets when they refresh: after every reply, or every 30 seconds to 5 minutes |
 
 ## Standalone CLI
 
@@ -102,7 +102,7 @@ bun run src/cli.ts --watch --interval 30000
 
 - Reads the access token Claude Code saved: `CLAUDE_CODE_OAUTH_TOKEN`, then the macOS Keychain, then `.credentials.json` in `~/.claude` or `CLAUDE_CONFIG_DIR`. With `CLAUDE_CONFIG_DIR` set, the Keychain is skipped.
 - Never changes or refreshes the token. If it has expired, run `claude` once.
-- Calls `api.anthropic.com/api/oauth/usage` every 90 seconds by default. This endpoint is undocumented and may change.
+- Calls `api.anthropic.com/api/oauth/usage` at startup and after every reply by default. That is one call per prompt: tool calls and subagents don't trigger it, also when they report back. This endpoint is undocumented and may change.
 - Caches the last result in `~/.cache/opencode-claudesub-quotas/usage-v3.json`, so several terminals share one request.
 
 ## Development

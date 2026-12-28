@@ -38,6 +38,33 @@ export interface SessionActivity {
   samples: Array<{ slot: number; chars: number }>;
 }
 
+/**
+ * Tells when a reply to the user ends, once per prompt. Tool calls and subagents
+ * don't count, and neither do the turns that start when a subagent reports back.
+ */
+export function createReplyWatcher(
+  getSession: (sessionID: string) => { parentID?: string } | undefined,
+  lastPromptID: (sessionID: string) => string | undefined,
+) {
+  const answered = new Map<string, string>();
+  return (event: OpenCodeEvent): boolean => {
+    switch (event.type) {
+      case "session.execution.succeeded":
+      case "session.execution.failed":
+      case "session.execution.interrupted": {
+        const { sessionID } = event.data;
+        const session = getSession(sessionID);
+        const promptID = lastPromptID(sessionID);
+        if (!session || session.parentID || !promptID || answered.get(sessionID) === promptID) return false;
+        answered.set(sessionID, promptID);
+        return true;
+      }
+      default:
+        return false;
+    }
+  };
+}
+
 /** Follows what every session is doing from the server's events. */
 export function createActivityTracker() {
   const sessions = new Map<string, SessionActivity>();
