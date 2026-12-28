@@ -1,11 +1,5 @@
 export type Severity = "normal" | "warning" | "critical";
 
-/** How much of a limit one product used, in points of that limit. */
-export interface Share {
-  label: string;
-  percent: number;
-}
-
 /** One limit of the plan, ready to render. */
 export interface QuotaRow {
   id: string;
@@ -13,8 +7,6 @@ export interface QuotaRow {
   percent: number;
   resetsAt: string | null;
   severity: Severity;
-  /** Which products used it, largest first. Empty when Anthropic doesn't say. */
-  shares: Share[];
 }
 
 export type QuotaError =

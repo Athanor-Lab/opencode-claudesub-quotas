@@ -25,8 +25,7 @@ Shows your Claude subscription limits, the session's token usage and what the ag
 │ Plan                       ✦ Ultra │
 │                                    │
 │ Weekly · all models            77% │
-│ ██████████████████████████▏        │
-│ Claude Code 55% · Chats 22%        │
+│ ■■■■■■■■■■■■■■■■■■■■■■■■■■⬝⬝⬝⬝⬝⬝⬝⬝ │
 │ Weekly · Fable                  0% │
 │                                    │
 │ ↻ resets in 13h          Tue 12:00 │
@@ -35,7 +34,7 @@ Shows your Claude subscription limits, the session's token usage and what the ag
 
 ## What it does
 
-**Claude plan** shows your plan and each limit Anthropic reports for it, such as the weekly limit for all models, a weekly limit for a single model, or the 5-hour limit. The weekly limit also shows how much each product used. Limits that reset together share one line at the bottom.
+**Claude plan** shows your plan and each limit Anthropic reports for it, such as the weekly limit for all models, a weekly limit for a single model, or the 5-hour limit. The plan's name flows through Anthropic's colors while the terminal has focus. Limits that reset together share one line at the bottom.
 
 The plan comes from the login Claude Code saved, which still uses the names from before October 30, 2026: Max 20x is shown as Ultra and Max 5x as Max. It is left out with `CLAUDE_CODE_OAUTH_TOKEN`.
 
@@ -62,6 +61,14 @@ Clone the repository, then add its path to `~/.config/opencode/cli.json`:
 ```
 
 There is no build step: OpenCode loads the TypeScript source.
+
+To keep the plan's name still, pass the `animate` option:
+
+```json
+{
+  "plugins": [{ "package": "/path/to/opencode-claudesub-quotas", "options": { "animate": false } }]
+}
+```
 
 ## Commands
 

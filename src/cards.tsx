@@ -3,22 +3,22 @@ import { usePlugin } from "@opencode/plugin/tui";
 import type { ResolvedTheme } from "@opencode/theme/tui";
 import { RGBA } from "@opentui/core";
 import type { JSX } from "@opentui/solid";
-import { createMemo, For, Show } from "solid-js";
+import { createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import {
   errorText,
   formatDollars,
   formatNumber,
   formatResetCountdown,
   formatResetDay,
-  formatShares,
-  truncateEnd,
 } from "./format.js";
-import { barCells, effortDots, sparkline } from "./graphics.js";
+import { barCells, EMPTY, effortDots, sparkline } from "./graphics.js";
+import { planStyle, plasmaColor } from "./plasma.js";
 import { costOf, sumTokens, type Prices } from "./session.js";
 import type { QuotaRow, QuotaState } from "./types.js";
 
 // The sidebar is 38 columns wide inside its padding. The card's border and padding take 4.
 const WIDTH = 34;
+const PLASMA_FRAME_MS = 100;
 // The scrolling part of the sidebar keeps one more column for its scrollbar.
 export const SCROLL_WIDTH = WIDTH - 1;
 
@@ -66,7 +66,7 @@ function GradientBar(props: { percent: number }) {
     <text>
       <For each={barCells(props.percent, WIDTH)}>
         {(cell, index) => (
-          <span style={{ fg: colors()[index()]!, bg: context.theme.background.raised.high }}>{cell}</span>
+          <span style={{ fg: cell === EMPTY ? context.theme.text.muted : colors()[index()]! }}>{cell}</span>
         )}
       </For>
     </text>
@@ -84,18 +84,33 @@ function mix(from: RGBA, to: RGBA, amount: number): RGBA {
   return RGBA.fromInts(channel(0), channel(1), channel(2));
 }
 
-/** Text that shifts from one feedback color to another, letter by letter. */
-function GradientText(props: { text: string }) {
+/** The plan's name in Anthropic's colors, which flow while the terminal has focus. */
+function PlanName(props: { plan: string }) {
   const context = usePlugin();
-  const letters = () => [...props.text];
+  const [time, setTime] = createSignal(Date.now());
+  const style = createMemo(() => planStyle(props.plan, context.themeMode));
+
+  let focused = true;
+  const onFocus = () => (focused = true);
+  const onBlur = () => (focused = false);
+  context.renderer.on("focus", onFocus);
+  context.renderer.on("blur", onBlur);
+  const timer = setInterval(() => {
+    if (focused && context.options["animate"] !== false && style().palette.length > 1) setTime(Date.now());
+  }, PLASMA_FRAME_MS);
+  onCleanup(() => {
+    clearInterval(timer);
+    context.renderer.off("focus", onFocus);
+    context.renderer.off("blur", onBlur);
+  });
+
   return (
     <text>
       <b>
-        <For each={letters()}>
-          {(letter, index) => {
-            const { info, error } = context.theme.text.feedback;
-            return <span style={{ fg: mix(info.base, error.base, index() / letters().length) }}>{letter}</span>;
-          }}
+        <For each={[...`${style().symbol} ${props.plan}`]}>
+          {(letter, index) => (
+            <span style={{ fg: RGBA.fromInts(...plasmaColor(style().palette, index(), time())) }}>{letter}</span>
+          )}
         </For>
       </b>
     </text>
@@ -120,7 +135,7 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
       <Show when={props.state.plan}>
         {(plan) => (
           <box paddingBottom={1}>
-            <Row left={<text fg={label()}>Plan</text>} right={<GradientText text={`\u2726 ${plan()}`} />} />
+            <Row left={<text fg={label()}>Plan</text>} right={<PlanName plan={plan()} />} />
           </box>
         )}
       </Show>
@@ -144,9 +159,6 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
             />
             <Show when={row.percent > 0}>
               <GradientBar percent={row.percent} />
-            </Show>
-            <Show when={row.shares.length > 0}>
-              <text fg={label()}>{truncateEnd(formatShares(row.shares), WIDTH)}</text>
             </Show>
           </box>
         )}

@@ -1,4 +1,4 @@
-import type { QuotaError, QuotaRow, QuotaState, Share } from "./types.js";
+import type { QuotaError, QuotaRow, QuotaState } from "./types.js";
 
 const ERROR_TEXT: Record<QuotaError, string> = {
   no_credentials: "Not signed in: claude auth login",
@@ -89,11 +89,6 @@ const resetDay = new Intl.DateTimeFormat("en-US", {
 export function formatResetDay(resetsAt: string): string {
   const time = new Date(resetsAt);
   return Number.isNaN(time.getTime()) ? "--" : resetDay.format(time);
-}
-
-/** Joins what each product used: "Claude Code 55% \u00b7 Chats 22%". */
-export function formatShares(shares: readonly Share[]): string {
-  return shares.map((share) => `${share.label} ${Math.round(share.percent)}%`).join(" \u00b7 ");
 }
 
 /** Renders the limits as plain text, one line each. */
