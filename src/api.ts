@@ -1,80 +1,40 @@
-import type { FetchResult, UsageApiResponse } from "./types.js";
 import { resolveToken } from "./auth.js";
+import type { FetchResult } from "./types.js";
+import { parseUsage } from "./usage.js";
 
 const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 const API_TIMEOUT_MS = 10_000;
-const BETA_HEADER = "oauth-2025-04-20";
-const USER_AGENT = "opencode-claudesub-quotas/0.1.0";
+const DEFAULT_RETRY_AFTER_MS = 5 * 60_000;
 
-/**
- * Fetches usage data from the Anthropic OAuth usage endpoint.
- *
- * Returns a discriminated union: either the parsed response or an error tag.
- * Never throws. All failure modes are captured in the return type.
- */
+/** Fetches the plan limits. Never throws: every failure is in the result. */
 export async function fetchUsage(): Promise<FetchResult> {
   const auth = await resolveToken();
-  if (!auth.ok) {
-    return { ok: false, error: "auth" };
-  }
+  if (!auth.ok) return auth;
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
-
-  let response: Response;
   try {
-    response = await fetch(USAGE_URL, {
-      method: "GET",
+    const response = await fetch(USAGE_URL, {
       headers: {
         Authorization: `Bearer ${auth.token}`,
-        "anthropic-beta": BETA_HEADER,
-        "Content-Type": "application/json",
-        "User-Agent": USER_AGENT,
+        "anthropic-beta": "oauth-2025-04-20",
+        "User-Agent": "opencode-claudesub-quotas/0.2.0",
       },
-      signal: controller.signal,
+      signal: AbortSignal.timeout(API_TIMEOUT_MS),
     });
+
+    if (response.status === 401) return { ok: false, error: "expired" };
+    if (response.status === 429) {
+      const seconds = Number(response.headers.get("retry-after"));
+      return {
+        ok: false,
+        error: "rate_limited",
+        retryAfterMs: seconds > 0 ? seconds * 1000 : DEFAULT_RETRY_AFTER_MS,
+      };
+    }
+    if (!response.ok) return { ok: false, error: "network" };
+
+    const rows = parseUsage(await response.json().catch(() => null));
+    return rows ? { ok: true, rows } : { ok: false, error: "format" };
   } catch {
     return { ok: false, error: "network" };
-  } finally {
-    clearTimeout(timeout);
   }
-
-  if (response.status === 429) {
-    return { ok: false, error: "rate_limited" };
-  }
-
-  if (!response.ok) {
-    return { ok: false, error: "network" };
-  }
-
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    return { ok: false, error: "unknown" };
-  }
-
-  if (!isUsageResponse(body)) {
-    return { ok: false, error: "unknown" };
-  }
-
-  return { ok: true, data: body, fetchedAtMs: Date.now() };
-}
-
-function isUsageResponse(v: unknown): v is UsageApiResponse {
-  if (typeof v !== "object" || v === null) return false;
-  const obj = v as Record<string, unknown>;
-  return (
-    isUsageBucket(obj["five_hour"]) &&
-    isUsageBucket(obj["seven_day"])
-  );
-}
-
-function isUsageBucket(v: unknown): boolean {
-  if (typeof v !== "object" || v === null) return false;
-  const obj = v as Record<string, unknown>;
-  return (
-    typeof obj["utilization"] === "number" &&
-    typeof obj["resets_at"] === "string"
-  );
 }

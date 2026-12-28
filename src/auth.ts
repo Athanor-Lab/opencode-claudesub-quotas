@@ -1,59 +1,65 @@
+import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { homedir } from "node:os";
-import type { CredentialFile } from "./types.js";
+import { join } from "node:path";
+import { promisify } from "node:util";
 
-const CREDENTIALS_FILENAME = ".credentials.json";
+const KEYCHAIN_SERVICE = "Claude Code-credentials";
+const KEYCHAIN_TIMEOUT_MS = 5_000;
+
+const run = promisify(execFile);
+
+export type TokenResult =
+  | { ok: true; token: string }
+  | { ok: false; error: "no_credentials" | "expired" };
 
 /**
- * Resolves the OAuth access token from available credential sources.
+ * Finds the OAuth access token that Claude Code saved. First match wins:
  *
- * Resolution order (first match wins):
- * 1. CLAUDE_CODE_OAUTH_TOKEN environment variable
- * 2. ~/.claude/.credentials.json file (claudeAiOauth.accessToken or flat accessToken)
+ * 1. CLAUDE_CODE_OAUTH_TOKEN
+ * 2. The macOS Keychain, for the default config folder
+ * 3. .credentials.json in the Claude config folder
  *
- * Linux secret-tool (GNOME Keyring) is intentionally skipped because spawning
- * a child process for secret-tool adds latency and failure modes that aren't
- * worth it for a polling widget. The file credential covers the common case.
+ * The token is only read. Claude Code refreshes it the next time it runs.
  */
-export async function resolveToken(): Promise<
-  | { ok: true; token: string }
-  | { ok: false; reason: "no_credentials" | "expired" }
-> {
+export async function resolveToken(): Promise<TokenResult> {
   const envToken = process.env["CLAUDE_CODE_OAUTH_TOKEN"];
-  if (typeof envToken === "string" && envToken.length > 0) {
-    return { ok: true, token: envToken };
-  }
+  if (envToken) return { ok: true, token: envToken };
 
-  const configDir =
-    process.env["CLAUDE_CONFIG_DIR"] || join(homedir(), ".claude");
-  const credPath = join(configDir, CREDENTIALS_FILENAME);
+  const customDir = process.env["CLAUDE_CONFIG_DIR"];
+  const fromKeychain =
+    process.platform === "darwin" && !customDir ? parse(await readKeychain()) : null;
+  if (fromKeychain?.ok) return fromKeychain;
 
-  let raw: string;
+  const file = join(customDir || join(homedir(), ".claude"), ".credentials.json");
+  const fromFile = parse(await readFile(file, "utf-8").catch(() => null));
+  return fromFile ?? fromKeychain ?? { ok: false, error: "no_credentials" };
+}
+
+async function readKeychain(): Promise<string | null> {
   try {
-    raw = await readFile(credPath, "utf-8");
+    const { stdout } = await run(
+      "/usr/bin/security",
+      ["find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
+      { timeout: KEYCHAIN_TIMEOUT_MS },
+    );
+    return stdout.trim();
   } catch {
-    return { ok: false, reason: "no_credentials" };
+    return null;
   }
+}
 
-  let parsed: CredentialFile;
+function parse(raw: string | null): TokenResult | null {
+  if (!raw) return null;
   try {
-    parsed = JSON.parse(raw) as CredentialFile;
+    const saved = JSON.parse(raw);
+    const { accessToken, expiresAt } = saved?.claudeAiOauth ?? saved ?? {};
+    if (typeof accessToken !== "string" || accessToken.length === 0) return null;
+    if (typeof expiresAt === "number" && expiresAt <= Date.now()) {
+      return { ok: false, error: "expired" };
+    }
+    return { ok: true, token: accessToken };
   } catch {
-    return { ok: false, reason: "no_credentials" };
+    return null;
   }
-
-  const token =
-    parsed.claudeAiOauth?.accessToken ?? parsed.accessToken ?? undefined;
-  if (typeof token !== "string" || token.length === 0) {
-    return { ok: false, reason: "no_credentials" };
-  }
-
-  const expiresAt =
-    parsed.claudeAiOauth?.expiresAt ?? parsed.expiresAt ?? undefined;
-  if (typeof expiresAt === "number" && expiresAt < Date.now()) {
-    return { ok: false, reason: "expired" };
-  }
-
-  return { ok: true, token };
 }

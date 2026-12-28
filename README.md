@@ -1,53 +1,51 @@
 # opencode-claudesub-quotas
 
-OpenCode TUI plugin that adds a "Plan usage" panel to the sidebar, showing Claude subscription quota usage in real time.
+Shows your Claude subscription limits in the OpenCode sidebar. Requires OpenCode 2.5.1 or later and a Claude Code login.
 
 ## What it does
 
-Displays four quota rows in the sidebar footer:
-
-- **5-hour limit** -- rolling 5-hour usage window
-- **Weekly, all models** -- 7-day aggregate across all models
-- **Weekly, Claude Design** -- 7-day Claude Design usage
-- **Sonnet only** -- 7-day Sonnet-specific usage
-
-Each row shows a progress bar, percentage, and reset countdown. Data is fetched from the Anthropic OAuth usage API and cached locally.
+The sidebar gets one row for each limit Anthropic reports for your plan, such as the weekly limit for all models, a weekly limit for a single model, or the 5-hour limit. Each row has a progress bar, a percentage and the time left until it resets. The bar changes color when Anthropic marks the limit as close to running out.
 
 ## Install
 
-From OpenCode's plugin manager (`Ctrl+P` > Plugins > `Shift+I`):
-
-```
-file:///path/to/opencode-claudesub-quotas
-```
-
-Or add to `~/.config/opencode/opencode.json`:
+Clone the repository, then add its path to `~/.config/opencode/cli.json`:
 
 ```json
 {
-  "plugin": ["file:///path/to/opencode-claudesub-quotas"]
+  "plugins": ["/path/to/opencode-claudesub-quotas"]
 }
 ```
 
-## Build
+There is no build step: OpenCode loads the TypeScript source.
 
-```sh
-bun install
-bun run build
-```
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `/quota` | Shows the limits in a notification |
+| `/quota-now` | Fetches the limits right away |
+| `/quota-refresh` | Sets how often they refresh: after every reply, or every 30 seconds to 5 minutes |
 
 ## Standalone CLI
 
 ```sh
-bun run src/cli.ts            # TUI mode
-bun run src/cli.ts --desktop   # boxed panel
-bun run src/cli.ts --watch     # auto-refresh
+bun run src/cli.ts                     # plain text
+bun run src/cli.ts --desktop           # boxed panel
+bun run src/cli.ts --watch             # keeps refreshing
+bun run src/cli.ts --watch --interval 30000
 ```
 
 ## How it works
 
-- Reads OAuth credentials from `~/.claude/.credentials.json`
-- Polls `api.anthropic.com/api/oauth/usage` every 90 seconds
-- Caches responses in `~/.cache/opencode-claudesub-quotas/usage-cache.json`
-- Renders via opentui/solid JSX into the `sidebar_footer` slot
-- Also registers a `/quota` slash command for on-demand viewing
+- Reads the access token Claude Code saved: `CLAUDE_CODE_OAUTH_TOKEN`, then the macOS Keychain, then `.credentials.json` in `~/.claude` or `CLAUDE_CONFIG_DIR`. With `CLAUDE_CONFIG_DIR` set, the Keychain is skipped.
+- Never changes or refreshes the token. If it has expired, run `claude` once.
+- Calls `api.anthropic.com/api/oauth/usage` every 90 seconds by default. This endpoint is undocumented and may change.
+- Caches the last result in `~/.cache/opencode-claudesub-quotas/usage-v2.json`, so several terminals share one request.
+
+## Development
+
+```sh
+bun install
+bun test
+bun run typecheck
+```
