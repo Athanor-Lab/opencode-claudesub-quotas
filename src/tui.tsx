@@ -1,14 +1,15 @@
 /** @jsxImportSource @opentui/solid */
 import { Plugin } from "@opencode/plugin/tui";
-import { createSignal, For, Show } from "solid-js";
+import { createSignal } from "solid-js";
 import { refresh } from "./cache.js";
-import { errorText, formatResetCountdown, renderBar, renderPanel } from "./format.js";
-import type { QuotaRow, QuotaState } from "./types.js";
+import { PlanCard, SessionCard } from "./cards.js";
+import { renderPanel } from "./format.js";
+import { loadPrices, type Prices } from "./session.js";
+import type { QuotaState } from "./types.js";
 
 const TICK_MS = 5_000;
 const MESSAGE_MODE_POLL_MS = 5 * 60_000;
 const MESSAGE_MODE_MIN_AGE_MS = 15_000;
-const BAR_WIDTH = 28;
 
 const REFRESH_OPTIONS = [
   { title: "After every reply", value: 0 },
@@ -28,6 +29,7 @@ export default Plugin.define({
     });
     const [state, setState] = createSignal<QuotaState>({ rows: [], fetchedAtMs: null, error: null });
     const [now, setNow] = createSignal(Date.now());
+    const [prices, setPrices] = createSignal<Prices>(new Map());
 
     async function update(maxAgeMs: number) {
       setState(await refresh(maxAgeMs));
@@ -39,43 +41,20 @@ export default Plugin.define({
       void update(seconds === 0 ? MESSAGE_MODE_POLL_MS : seconds * 1000);
     }
 
+    void loadPrices().then(setPrices);
     poll();
     const timer = setInterval(poll, TICK_MS);
     const unsubscribe = context.data.on("session.execution.succeeded", () => {
       if (settings.refreshSeconds === 0) void update(MESSAGE_MODE_MIN_AGE_MS);
     });
 
-    function color(row: QuotaRow) {
-      const { feedback, muted } = context.theme.text;
-      if (row.severity === "critical") return feedback.error.base;
-      return row.severity === "warning" ? feedback.warning.base : muted;
-    }
-
+    context.ui.slot({
+      append: "sidebar.content",
+      render: (input) => <SessionCard sessionID={input.sessionID} prices={prices()} />,
+    });
     context.ui.slot({
       prepend: "sidebar.footer",
-      render: () => (
-        <box flexDirection="column" paddingBottom={1}>
-          <text fg={context.theme.text.base}>
-            <b>Claude plan</b>
-          </text>
-          <For each={state().rows}>
-            {(row) => (
-              <box flexDirection="column">
-                <box flexDirection="row" justifyContent="space-between">
-                  <text fg={context.theme.text.base}>{row.label}</text>
-                  <text fg={context.theme.text.muted}>{formatResetCountdown(row.resetsAt, now())}</text>
-                </box>
-                <text fg={color(row)}>
-                  {`${renderBar(row.percent, BAR_WIDTH)} ${Math.round(row.percent)}%`}
-                </text>
-              </box>
-            )}
-          </For>
-          <Show when={state().error} fallback={<Show when={state().rows.length === 0}><text fg={context.theme.text.muted}>Loading...</text></Show>}>
-            {(error) => <text fg={context.theme.text.feedback.warning.base}>{errorText(error())}</text>}
-          </Show>
-        </box>
-      ),
+      render: () => <PlanCard state={state()} now={now()} />,
     });
 
     function showPanel(title: string, duration: number) {

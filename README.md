@@ -1,10 +1,36 @@
 # opencode-claudesub-quotas
 
-Shows your Claude subscription limits in the OpenCode sidebar. Requires OpenCode 2.5.1 or later and a Claude Code login.
+Shows your Claude subscription limits and the session's token usage in the OpenCode sidebar. Requires OpenCode 2.5.1 or later and a Claude Code login.
+
+```text
+╭─ Session ─────────────────────────╮
+│ Opus 5.6              ●●●●○ xhigh │
+│ ↑ input                       212 │
+│ ↓ output                  107,207 │
+│ ◆ cache write             610,957 │
+│ ◇ cache read           18,751,654 │
+│ Σ total                19,470,030 │
+│ $ list price              ≈ $8.95 │
+│ ▁▁▁▁▂▁▂▃▂▂▁▂▁▁▁▁▁▁▁▁▂▁█▅▁▁▁▂▁▁▁▂▃ │
+│ output per reply                  │
+╰───────────────────────────────────╯
+╭─ Claude plan ──────────────────────╮
+│ Weekly · all models ↻ 13h      77% │
+│ ██████████████████████████▏        │
+╰────────────────────────────────────╯
+```
 
 ## What it does
 
-The sidebar gets one row for each limit Anthropic reports for your plan, such as the weekly limit for all models, a weekly limit for a single model, or the 5-hour limit. Each row has a progress bar, a percentage and the time left until it resets. The bar changes color when Anthropic marks the limit as close to running out.
+**Claude plan** has one bar for each limit Anthropic reports for your plan, such as the weekly limit for all models, a weekly limit for a single model, or the 5-hour limit, with the time left until it resets.
+
+**Session** adds up the tokens of the session and its subagents. Output includes reasoning. On a Claude plan OpenCode reports no cost, so the card estimates it from the list prices in `~/.claude/pricing.tsv`, one model per line with tab-separated dollars per token:
+
+```text
+claude-opus-5-6	0.000004	0.00002	0.000005	0.0000002
+```
+
+The columns are model, input, output, cache write and cache read. Without a price for the model, the cost is left out.
 
 ## Install
 

@@ -8,6 +8,29 @@ const ERROR_TEXT: Record<QuotaError, string> = {
   format: "Unknown response from Anthropic",
 };
 
+const locale = numberLocale();
+const integers = new Intl.NumberFormat(locale, { useGrouping: "always" });
+const cents = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** The terminal's locale. Bun always reports en-US. */
+function numberLocale(): string {
+  const { LC_ALL, LC_NUMERIC, LANG } = process.env;
+  const name = (LC_ALL || LC_NUMERIC || LANG || "").split(".")[0]!.replace("_", "-");
+  try {
+    return Intl.getCanonicalLocales(name)[0] ?? "en-US";
+  } catch {
+    return "en-US";
+  }
+}
+
+export function formatNumber(value: number): string {
+  return integers.format(value);
+}
+
+export function formatDollars(value: number): string {
+  return `$${cents.format(value)}`;
+}
+
 export function errorText(error: QuotaError): string {
   return ERROR_TEXT[error];
 }

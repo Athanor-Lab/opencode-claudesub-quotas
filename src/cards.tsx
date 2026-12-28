@@ -1,0 +1,206 @@
+/** @jsxImportSource @opentui/solid */
+import { usePlugin } from "@opencode/plugin/tui";
+import { RGBA } from "@opentui/core";
+import type { JSX } from "@opentui/solid";
+import { createMemo, For, Show } from "solid-js";
+import { errorText, formatDollars, formatNumber, formatResetCountdown } from "./format.js";
+import { barCells, effortDots, sparkline } from "./graphics.js";
+import { costOf, sumTokens, type Prices } from "./session.js";
+import type { QuotaRow, QuotaState } from "./types.js";
+
+// The sidebar is 38 columns wide inside its padding. The card's border and padding take 4.
+const WIDTH = 34;
+// The scrolling part of the sidebar keeps one more column for its scrollbar.
+const SCROLL_WIDTH = WIDTH - 1;
+
+function Card(props: { title: string; children: JSX.Element }) {
+  const context = usePlugin();
+  return (
+    <box
+      border
+      borderStyle="rounded"
+      borderColor={context.theme.border.base}
+      title={` ${props.title} `}
+      flexDirection="column"
+      paddingLeft={1}
+      paddingRight={1}
+    >
+      {props.children}
+    </box>
+  );
+}
+
+function Row(props: { left: JSX.Element; right: JSX.Element }) {
+  return (
+    <box flexDirection="row" justifyContent="space-between">
+      {props.left}
+      {props.right}
+    </box>
+  );
+}
+
+/** A bar that shifts from green to yellow to red along its length. */
+function GradientBar(props: { percent: number }) {
+  const context = usePlugin();
+  const colors = createMemo(() => {
+    const { success, warning, error } = context.theme.text.feedback;
+    return Array.from({ length: WIDTH }, (_, cell) => {
+      const position = (cell / (WIDTH - 1)) * 2;
+      return position < 1
+        ? mix(success.base, warning.base, position)
+        : mix(warning.base, error.base, position - 1);
+    });
+  });
+  return (
+    <text>
+      <For each={barCells(props.percent, WIDTH)}>
+        {(cell, index) => (
+          <span style={{ fg: colors()[index()]!, bg: context.theme.background.raised.high }}>{cell}</span>
+        )}
+      </For>
+    </text>
+  );
+}
+
+function mix(from: RGBA, to: RGBA, amount: number): RGBA {
+  const [start, end] = [from.toInts(), to.toInts()];
+  const channel = (index: 0 | 1 | 2) => Math.round(start[index] + (end[index] - start[index]) * amount);
+  return RGBA.fromInts(channel(0), channel(1), channel(2));
+}
+
+export function PlanCard(props: { state: QuotaState; now: number }) {
+  const context = usePlugin();
+  const percentColor = (row: QuotaRow) => {
+    const { feedback, base } = context.theme.text;
+    if (row.severity === "critical") return feedback.error.base;
+    return row.severity === "warning" ? feedback.warning.base : base;
+  };
+  return (
+    <Card title="Claude plan">
+      <For each={props.state.rows}>
+        {(row) => (
+          <box flexDirection="column">
+            <Row
+              left={
+                <text fg={context.theme.text.base}>
+                  {row.label}
+                  <span style={{ fg: context.theme.text.muted }}>
+                    {` \u21bb ${formatResetCountdown(row.resetsAt, props.now)}`}
+                  </span>
+                </text>
+              }
+              right={
+                <text fg={percentColor(row)}>
+                  <b>{`${Math.round(row.percent)}%`}</b>
+                </text>
+              }
+            />
+            <GradientBar percent={row.percent} />
+          </box>
+        )}
+      </For>
+      <Show when={props.state.error}>
+        {(error) => <text fg={context.theme.text.feedback.warning.base}>{errorText(error())}</text>}
+      </Show>
+      <Show when={!props.state.error && props.state.rows.length === 0}>
+        <text fg={context.theme.text.muted}>Loading...</text>
+      </Show>
+    </Card>
+  );
+}
+
+export function SessionCard(props: { sessionID: string; prices: Prices }) {
+  const context = usePlugin();
+  const data = context.data;
+
+  const model = createMemo(() => {
+    const ref = data.session.get(props.sessionID)?.model;
+    return ref && { name: modelName(ref), effort: ref.variant };
+  });
+
+  function modelName(ref: { id: string; providerID: string }) {
+    const models = data.location.model.list(context.location) ?? [];
+    return models.find((item) => item.id === ref.id && item.providerID === ref.providerID)?.name ?? ref.id;
+  }
+
+  // The session and its subagents.
+  const usage = createMemo(() =>
+    data.session.family(props.sessionID).flatMap((id) => {
+      const session = data.session.get(id);
+      if (!session) return [];
+      return [{ modelName: session.model ? modelName(session.model) : "", tokens: session.tokens, cost: session.cost }];
+    }),
+  );
+  const totals = createMemo(() => sumTokens(usage()));
+  const cost = createMemo(() => costOf(usage(), props.prices));
+  const replies = createMemo(() =>
+    data.session.message
+      .list(props.sessionID)
+      .flatMap((message) =>
+        message.type === "assistant" && message.tokens ? [message.tokens.output + message.tokens.reasoning] : [],
+      ),
+  );
+
+  const lines = createMemo(() => {
+    const { feedback, base } = context.theme.text;
+    const { input, output, cacheWrite, cacheRead } = totals();
+    return [
+      { icon: "\u2191", label: "input", value: input, color: feedback.info.base },
+      { icon: "\u2193", label: "output", value: output, color: feedback.error.base },
+      { icon: "\u25c6", label: "cache write", value: cacheWrite, color: feedback.warning.base },
+      { icon: "\u25c7", label: "cache read", value: cacheRead, color: context.theme.hue.accent[500] },
+      { icon: "\u03a3", label: "total", value: input + output + cacheWrite + cacheRead, color: base },
+    ];
+  });
+
+  return (
+    <Card title="Session">
+      <Show when={model()}>
+        {(current) => (
+          <Row
+            left={
+              <text fg={context.theme.text.base}>
+                <b>{current().name}</b>
+              </text>
+            }
+            right={
+              <text fg={context.theme.text.muted}>
+                <span style={{ fg: context.theme.hue.accent[500] }}>{effortDots(current().effort ?? "") ?? ""}</span>
+                {current().effort ? ` ${current().effort}` : ""}
+              </text>
+            }
+          />
+        )}
+      </Show>
+      <For each={lines()}>
+        {(line) => (
+          <Row
+            left={
+              <text fg={context.theme.text.muted}>
+                <span style={{ fg: line.color }}>{line.icon}</span>
+                {` ${line.label}`}
+              </text>
+            }
+            right={<text fg={line.color}>{formatNumber(line.value)}</text>}
+          />
+        )}
+      </For>
+      <Show when={cost()}>
+        {(current) => (
+          <Row
+            left={<text fg={context.theme.text.muted}>{current().estimated ? "$ list price" : "$ cost"}</text>}
+            right={
+              <text fg={context.theme.text.feedback.success.base}>
+                <b>{`${current().estimated ? "\u2248 " : ""}${formatDollars(current().dollars)}`}</b>
+              </text>
+            }
+          />
+        )}
+      </Show>
+      <Show when={replies().length > 1}>
+        <text fg={context.theme.text.feedback.error.base}>{sparkline(replies(), SCROLL_WIDTH)}</text>
+        <text fg={context.theme.text.muted}>output per reply</text>
+      </Show>
+    </Card>
+  );
+}
