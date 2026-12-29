@@ -1,21 +1,27 @@
-/**
- * No-op server plugin entry.
- *
- * OpenCode's plugin loader requires every plugin in the config to
- * export a server() function from its main entry. This file satisfies
- * that requirement so the TUI entry (./tui) can be loaded separately
- * by the TUI plugin loader.
- */
-import type { Plugin, PluginModule } from "@opencode-ai/plugin";
+import { Plugin } from "@opencode/plugin";
+import { createLimits } from "./limits.js";
+import type { Credential } from "./providers/types.js";
+import { Quotas, type LimitsInput } from "./rpc.js";
 
-const server: Plugin = async () => {
-  return {};
-};
+// Shared by every folder the server has open.
+const limits = createLimits();
 
-const plugin: PluginModule & { id: string } = {
+/** Runs in the server, where OpenCode can hand out the credentials it saved. */
+export default Plugin.define({
   id: "opencode-claudesub-quotas",
-  server,
-};
+  async setup(context) {
+    async function credentialOf(id: string): Promise<Credential | undefined> {
+      const { connection } = context.integration;
+      const active = await connection.active(id);
+      const value = active && (await connection.resolve(active));
+      return value && value.type !== "external" ? (value as Credential) : undefined;
+    }
 
-export default plugin;
-export { server };
+    await context.rpc.register(Quotas, {
+      limits: async (input) => {
+        const { id, maxAgeMs } = input as LimitsInput;
+        return { state: await limits.get(id, maxAgeMs, credentialOf) };
+      },
+    });
+  },
+});

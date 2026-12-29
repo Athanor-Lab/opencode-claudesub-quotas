@@ -1,53 +1,157 @@
 # opencode-claudesub-quotas
 
-OpenCode TUI plugin that adds a "Plan usage" panel to the sidebar, showing Claude subscription quota usage in real time.
+Shows what is left of your AI plan or credits, the session's token usage and what the agents are doing in the OpenCode sidebar. Requires OpenCode 2.5.1 or later. For OpenCode V1, use the [`v1` branch](https://github.com/Athanor-Lab/opencode-claudesub-quotas/tree/v1).
+
+```text
+╭─ Session ─────────────────────────╮
+│ Opus 5.6              ●●●●○ xhigh │
+│ ↑ input                       212 │
+│ ↓ output                  107,207 │
+│ ◆ cache write             610,957 │
+│ Σ total                   718,376 │
+│ ◇ cache read           18,751,654 │
+│ $ list price              ≈ $8.95 │
+│ ▁▁▁▁▂▁▂▃▂▂▁▂▁▁▁▁▁▁▁▁▂▁█▅▁▁▁▂▁▁▁▂▃ │
+│ output per reply                  │
+╰───────────────────────────────────╯
+╭─ Activity ────────────────────────╮
+│ ¶ reply                      ⠹ 4s │
+│   ▁▂▄▅▇▆▅▇█▇▆▅▇▅▆▇▆▅     ~540 tok │
+│ ✓ notes/a.txt              ~6 tok │
+│ ⚙ Sleep then write file      ⠹ 8s │
+│   general · shell slee… 7,663 tok │
+╰───────────────────────────────────╯
+╭─ Claude plan ──────────────────────╮
+│ Plan                       ✦ Ultra │
+│                                    │
+│ Weekly · all models            77% │
+│ ██████████████████████████▏⬝⬝⬝⬝⬝⬝⬝ │
+│ Weekly · Fable                  0% │
+│ ⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝ │
+│                                    │
+│ ↻ resets in 13h          Tue 12:00 │
+╰────────────────────────────────────╯
+```
 
 ## What it does
 
-Displays four quota rows in the sidebar footer:
+**The plan's card** follows the model of the session. With a Claude model it shows your Claude plan, with another provider that provider's limits or credits, and nothing for providers that don't tell them. See [Providers](#providers).
 
-- **5-hour limit** -- rolling 5-hour usage window
-- **Weekly, all models** -- 7-day aggregate across all models
-- **Weekly, Claude Design** -- 7-day Claude Design usage
-- **Sonnet only** -- 7-day Sonnet-specific usage
+For Claude it shows your plan and each limit Anthropic reports for it, such as the weekly limit for all models, a weekly limit for a single model, or the 5-hour limit. The plan's name flows through Anthropic's colors while the terminal has focus. Limits that reset together share one line at the bottom.
 
-Each row shows a progress bar, percentage, and reset countdown. Data is fetched from the Anthropic OAuth usage API and cached locally.
+The plan comes from the login Claude Code saved, which still uses the names from before October 30, 2026: Max 20x is shown as Ultra and Max 5x as Max. It is left out with `CLAUDE_CODE_OAUTH_TOKEN`.
+
+**Session** adds up the tokens of the session and its subagents. Output includes reasoning. The total, here and for each subagent, leaves out cache reads: every step reads the whole conversation again, so they add up to many times its size. On a Claude plan OpenCode reports no cost, so the card estimates it from the list prices in `~/.claude/pricing.tsv`, one model per line with tab-separated dollars per token:
+
+```text
+claude-opus-5-6	0.000004	0.00002	0.000005	0.0000002
+```
+
+The columns are model, input, output, cache write and cache read. Without a price for the model, the cost is left out.
+
+**Activity** appears while the session works. It shows the reasoning or reply being written with its speed, running tools, the last three files written and every subagent with its current step and tokens. Click a subagent to open its session, and press Esc to come back. Files and finished subagents stay until your next prompt. Counts marked with `~` are estimated from the text length.
+
+With the Claude Agent provider, OpenCode only learns about a file once Claude has finished writing it, so the card shows `working` until then. Replies that follow a tool call also tend to arrive in one piece. Providers that stream tool inputs show the file and its size while it is being written.
+
+## Providers
+
+The card uses the sign-in you already have in OpenCode. There is nothing else to set up.
+
+| Shows | Providers |
+| --- | --- |
+| Limits of a plan | Claude, ChatGPT, GitHub Copilot, SuperGrok, GLM Coding Plan (Z.ai and Zhipu), Kimi Code, MiniMax Token Plan, Mistral, Synthetic, Chutes, NanoGPT, Ollama Cloud, OpenCode Go, ClinePass, LLM Gateway DevPass, Neuralwatt |
+| Credits or points left | OpenRouter, Vercel AI Gateway, DeepSeek, Moonshot AI, SiliconFlow (China), Novita AI, Venice AI, Poe, Cloudflare AI Gateway, Hugging Face, StepFun, Helicone, Eden AI, AI/ML API, Kilo Gateway, Ofox, ai&, abliteration.ai, AbliteratedLLM, Hopper, Kenari, Kunavo, Pareto Inference, PrimaLabs, and Chutes or NanoGPT without a plan |
+
+**Only Claude was checked with a real account.** The others are untested: they refused a false key as expected and read the example answers in the tests, but nobody has seen their real numbers yet. If one is wrong or missing, [open an issue](https://github.com/Athanor-Lab/opencode-claudesub-quotas/issues) with the provider's name and what it shows, without your key.
+
+ChatGPT and SuperGrok need the sign-in with the subscription, not an API key.
+
+Left out on purpose:
+
+- **OpenAI, Anthropic, Gemini, Groq, Azure and Bedrock with an API key**: a normal key can't read the balance.
+- **Perplexity, Alibaba, Xiaomi, StepFun's Step Plan, Windsurf, GitLab Duo**: they show the limits only on their website.
+- **DeepInfra, AIHubMix, 302.AI, Fireworks and a few others**: they have an endpoint, but its amounts or its shape aren't documented well enough to show a number.
+- **Google Antigravity**: its terms forbid other tools from using its login.
+- **Google AI plan in other apps**: a trial that ends on 2027-01-09.
+- **Cursor, Kiro, Factory**: OpenCode can't sign in to them.
+
+### How the limits are read
+
+The server part asks OpenCode for the saved credential and sends it only to that provider, over HTTPS. The sidebar receives names, percentages and amounts, never the credential. The last known limits are kept in `~/.cache/opencode-claudesub-quotas`, without keys.
+
+Limits are fetched when you open a session, when you change provider and after each of your prompts. All the open windows share the same request.
+
+Only some of these services document their endpoint: Mistral, Poe, Chutes, NanoGPT, Ollama Cloud, LLM Gateway, Neuralwatt and most of the ones with credits. The others are what their own apps use, so they can change without notice.
+
+The example answers in the tests come from each provider's documentation or from its own client. DeepSeek didn't answer at all when it was checked with a false key.
 
 ## Install
 
-From OpenCode's plugin manager (`Ctrl+P` > Plugins > `Shift+I`):
-
-```
-file:///path/to/opencode-claudesub-quotas
-```
-
-Or add to `~/.config/opencode/opencode.json`:
+Clone the repository, then add its path to `~/.config/opencode/opencode.jsonc`:
 
 ```json
 {
-  "plugin": ["file:///path/to/opencode-claudesub-quotas"]
+  "plugins": ["/path/to/opencode-claudesub-quotas"]
 }
 ```
 
-## Build
+It has to be in `opencode.jsonc`, not only in `cli.json`: the part that asks the providers runs in the server.
 
-```sh
-bun install
-bun run build
+There is no build step: OpenCode loads the TypeScript source.
+
+Both options are on by default. They go in `~/.config/opencode/cli.json`:
+
+```json
+{
+  "plugins": [
+    {
+      "package": "/path/to/opencode-claudesub-quotas",
+      "options": { "animate": false, "rounded": false }
+    }
+  ]
+}
 ```
+
+- `animate` moves the colors of the plan's name.
+- `rounded` rounds the ends of the bars. Turn it off if your font has no Powerline glyphs.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `/quota` | Shows the limits of the current provider in a notification |
+| `/quota-now` | Fetches the limits right away |
+| `/quota-refresh` | Sets when they refresh: after every reply, or every 30 seconds to 5 minutes |
 
 ## Standalone CLI
 
+Shows the Claude plan outside OpenCode.
+
 ```sh
-bun run src/cli.ts            # TUI mode
-bun run src/cli.ts --desktop   # boxed panel
-bun run src/cli.ts --watch     # auto-refresh
+bun run src/cli.ts                     # plain text
+bun run src/cli.ts --desktop           # boxed panel
+bun run src/cli.ts --watch             # keeps refreshing
+bun run src/cli.ts --watch --interval 30000
 ```
 
-## How it works
+## How Claude's limits are read
 
-- Reads OAuth credentials from `~/.claude/.credentials.json`
-- Polls `api.anthropic.com/api/oauth/usage` every 90 seconds
-- Caches responses in `~/.cache/opencode-claudesub-quotas/usage-cache.json`
-- Renders via opentui/solid JSX into the `sidebar_footer` slot
-- Also registers a `/quota` slash command for on-demand viewing
+OpenCode doesn't have Claude's login, because Claude Code keeps it. So for Claude the plugin:
+
+- Reads the access token Claude Code saved: `CLAUDE_CODE_OAUTH_TOKEN`, then the macOS Keychain, then `.credentials.json` in `~/.claude` or `CLAUDE_CONFIG_DIR`. With `CLAUDE_CONFIG_DIR` set, the Keychain is skipped.
+- Never changes or refreshes the token. If it has expired, run `claude` once.
+- Calls `api.anthropic.com/api/oauth/usage` at startup and after every reply by default. That is one call per prompt: tool calls and subagents don't trigger it, also when they report back. This endpoint is undocumented and may change.
+
+## Development
+
+To add a provider, describe its request and its answer in `src/providers/plans.ts` or `keys.ts`. The tests check that every provider sends the credential only in a header and survives answers of any shape.
+
+```sh
+bun install
+bun test
+bun run typecheck
+```
+
+## License
+
+Copyright 2026 Alcahest. The source is public, but it isn't open source: under the [PolyForm Strict License 1.0.0](LICENSE.md) you can read it and use it for noncommercial purposes, and you can't change it or distribute it. For anything else, ask first.

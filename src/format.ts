@@ -1,188 +1,136 @@
-/**
- * Clamps a numeric value to the 0-100 range.
- * Treats null, undefined, NaN, and Infinity as 0.
- */
-export function clampPercent(v: number | null | undefined): number {
-  if (v === null || v === undefined || !Number.isFinite(v)) return 0;
-  return Math.max(0, Math.min(100, v));
+import type { Amount, QuotaRow, QuotaState } from "./types.js";
+
+const locale = numberLocale();
+const integers = new Intl.NumberFormat(locale, { useGrouping: "always" });
+const cents = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** The terminal's locale. Bun always reports en-US. */
+function numberLocale(): string {
+  const { LC_ALL, LC_NUMERIC, LANG } = process.env;
+  const name = (LC_ALL || LC_NUMERIC || LANG || "").split(".")[0]!.replace("_", "-");
+  try {
+    return Intl.getCanonicalLocales(name)[0] ?? "en-US";
+  } catch {
+    return "en-US";
+  }
 }
 
-/**
- * Formats an ISO 8601 reset timestamp into a short human-readable countdown.
- * Examples: "5m", "1h", "15h", "1d", "2d", "now"
- */
-export function formatResetCountdown(
-  resetsAtIso: string,
-  nowMs?: number,
-): string {
-  const now = nowMs ?? Date.now();
-  const resetMs = new Date(resetsAtIso).getTime();
-  if (!Number.isFinite(resetMs)) return "--";
+export function formatNumber(value: number): string {
+  return integers.format(value);
+}
 
-  const deltaMs = resetMs - now;
+export function formatDollars(value: number): string {
+  return `$${cents.format(value)}`;
+}
+
+/** "$12.40", "¥110.00" or "1,500 points". */
+export function formatAmount({ value, unit }: Amount): string {
+  if (!/^[A-Z]{3}$/.test(unit)) return `${formatNumber(Math.round(value * 100) / 100)} ${unit}`;
+  const symbol = ({ USD: "$", EUR: "€", GBP: "£", CNY: "¥" } as Record<string, string>)[unit] ?? `${unit} `;
+  return `${value < 0 ? "-" : ""}${symbol}${cents.format(Math.abs(value))}`;
+}
+
+/** What went wrong, and how to fix it when the user can. */
+export function errorText({ name, error }: Pick<QuotaState, "name" | "error">): string {
+  const isClaude = name === "Claude";
+  switch (error) {
+    case "no_credentials":
+      return isClaude ? "Not signed in: claude auth login" : "Not signed in: use /connect";
+    case "expired":
+      return isClaude ? "Login expired: run claude once" : `${name} refused the login`;
+    case "rate_limited":
+      return "Rate limited, retrying later";
+    case "network":
+      return `Can't reach ${isClaude ? "Anthropic" : name}`;
+    case "format":
+      return `Unknown response from ${isClaude ? "Anthropic" : name}`;
+    case "no_server":
+      return "Add the plugin to opencode.jsonc";
+    case null:
+      return "";
+  }
+}
+
+/** Clamps a value to 0-100. */
+export function clampPercent(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
+}
+
+/** Formats a reset time as a short countdown: "5m", "15h", "2d", "now". */
+export function formatResetCountdown(resetsAt: string | null, nowMs: number): string {
+  const deltaMs = resetsAt === null ? NaN : new Date(resetsAt).getTime() - nowMs;
+  if (!Number.isFinite(deltaMs)) return "--";
   if (deltaMs <= 0) return "now";
 
-  const minutes = deltaMs / 60_000;
-  if (minutes < 60) {
-    return `${Math.max(1, Math.round(minutes))}m`;
-  }
-
-  const hours = deltaMs / 3_600_000;
-  if (hours < 24) {
-    return `${Math.round(hours)}h`;
-  }
-
-  const days = hours / 24;
-  return `${Math.round(days)}d`;
+  const minutes = Math.max(1, Math.round(deltaMs / 60_000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.round(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.round(hours / 24)}d`;
 }
 
-/**
- * Renders a TUI progress bar using # and . characters.
- * Width is the total character count inside the brackets.
- */
+/** Formats a duration: "8s", "1m 05s", "2h 10m". */
+export function formatElapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ${pad(seconds % 60)}s`;
+  return `${Math.floor(minutes / 60)}h ${pad(minutes % 60)}m`;
+}
+
+function pad(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+export function truncateEnd(text: string, width: number): string {
+  return text.length <= width ? text : `${text.slice(0, Math.max(0, width - 1))}\u2026`;
+}
+
+export function truncateStart(text: string, width: number): string {
+  return text.length <= width ? text : `\u2026${text.slice(text.length - Math.max(0, width - 1))}`;
+}
+
 export function renderBar(percent: number, width: number): string {
-  const clamped = clampPercent(percent);
-  const filled = Math.round((clamped / 100) * width);
-  const empty = width - filled;
-  return "[" + "#".repeat(filled) + ".".repeat(empty) + "]";
+  const filled = Math.round((clampPercent(percent) / 100) * width);
+  return "\u2588".repeat(filled) + "\u2591".repeat(width - filled);
 }
 
-/**
- * Renders a unicode progress bar using block characters.
- * For richer terminal rendering.
- */
-export function renderBarUnicode(percent: number, width: number): string {
-  const clamped = clampPercent(percent);
-  const filled = Math.round((clamped / 100) * width);
-  const empty = width - filled;
-  return "\u2588".repeat(filled) + "\u2591".repeat(empty);
+const resetDay = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+/** Formats a reset time in the local time zone: "Tue 12:00". */
+export function formatResetDay(resetsAt: string): string {
+  const time = new Date(resetsAt);
+  return Number.isNaN(time.getTime()) ? "--" : resetDay.format(time);
 }
 
-/**
- * Pads a string to a target length, left-aligning the content.
- */
-export function padRight(s: string, len: number): string {
-  return s.length >= len ? s : s + " ".repeat(len - s.length);
+/** Renders the limits as plain text, one line each. */
+export function renderPanel(state: QuotaState, nowMs: number): string {
+  const width = Math.max(0, ...state.rows.map((row) => row.label.length));
+  const lines = state.rows.map((row) => renderLine(row, width, nowMs));
+  if (state.plan) lines.unshift(`Plan: ${state.plan}`);
+  if (state.error) lines.push(errorText(state));
+  return lines.length > 0 ? lines.join("\n") : "Loading...";
 }
 
-/**
- * Pads a string to a target length, right-aligning the content.
- */
-export function padLeft(s: string, len: number): string {
-  return s.length >= len ? s : " ".repeat(len - s.length) + s;
+/** Renders the limits in a box. */
+export function renderBoxedPanel(state: QuotaState, nowMs: number): string {
+  const lines = renderPanel(state, nowMs).split("\n");
+  const width = Math.max(...lines.map((line) => line.length));
+  const edge = "\u2500".repeat(width + 2);
+  return [
+    `\u250c${edge}\u2510`,
+    ...lines.map((line) => `\u2502 ${line.padEnd(width)} \u2502`),
+    `\u2514${edge}\u2518`,
+  ].join("\n");
 }
 
-/**
- * Renders the full TUI-mode panel as a plain string.
- * Suitable for terminal output or embedding in a statusline.
- */
-export function renderTuiPanel(
-  title: string,
-  rows: ReadonlyArray<{
-    label: string;
-    percent: number;
-    resetText: string;
-    status: string;
-  }>,
-): string {
-  const BAR_WIDTH = 18;
-  const LABEL_WIDTH = 24;
-  const lines: string[] = [title];
-
-  for (const row of rows) {
-    const label = padRight(row.label, LABEL_WIDTH);
-    let bar: string;
-    let pct: string;
-    let reset: string;
-
-    if (row.status === "loading") {
-      bar = "[loading...       ]";
-      pct = " --";
-      reset = "resets --";
-    } else if (row.status === "auth_required") {
-      bar = "[auth required     ]";
-      pct = " --";
-      reset = "resets --";
-    } else if (row.status === "unavailable") {
-      bar = "[unavailable       ]";
-      pct = " --";
-      reset = "resets --";
-    } else {
-      bar = renderBar(row.percent, BAR_WIDTH);
-      pct = padLeft(`${row.percent}%`, 4);
-      reset = `resets ${row.resetText}`;
-    }
-
-    lines.push(`${label}${bar} ${pct}  ${reset}`);
-  }
-
-  return lines.join("\n");
-}
-
-/**
- * Renders a boxed desktop-like panel using Unicode box drawing.
- * For richer terminal environments.
- */
-export function renderDesktopPanel(
-  title: string,
-  rows: ReadonlyArray<{
-    label: string;
-    percent: number;
-    resetText: string;
-    status: string;
-  }>,
-): string {
-  const INNER_WIDTH = 50;
-  const BAR_INNER = 34;
-  const lines: string[] = [];
-
-  lines.push("\u250c" + "\u2500".repeat(INNER_WIDTH) + "\u2510");
-
-  const titlePadded =
-    "  " +
-    title +
-    " ".repeat(Math.max(0, INNER_WIDTH - title.length - 5)) +
-    "\u203a  ";
-  lines.push("\u2502" + titlePadded + "\u2502");
-  lines.push("\u2502" + " ".repeat(INNER_WIDTH) + "\u2502");
-
-  for (const row of rows) {
-    let pctStr: string;
-    let barLine: string;
-    let resetStr: string;
-
-    if (row.status !== "ok") {
-      pctStr = "--";
-      barLine = row.status === "loading"
-        ? "loading..."
-        : row.status === "auth_required"
-          ? "auth required"
-          : "unavailable";
-      resetStr = "resets --";
-    } else {
-      pctStr = `${row.percent}%`;
-      barLine = renderBarUnicode(row.percent, BAR_INNER);
-      resetStr = `resets ${row.resetText}`;
-    }
-
-    const labelLine =
-      "  " +
-      row.label +
-      " ".repeat(Math.max(1, INNER_WIDTH - row.label.length - pctStr.length - 4)) +
-      pctStr +
-      "  ";
-    lines.push("\u2502" + labelLine + "\u2502");
-
-    const barRight =
-      "  " +
-      padRight(barLine, INNER_WIDTH - resetStr.length - 4) +
-      resetStr +
-      "  ";
-    lines.push("\u2502" + barRight + "\u2502");
-    lines.push("\u2502" + " ".repeat(INNER_WIDTH) + "\u2502");
-  }
-
-  lines.push("\u2514" + "\u2500".repeat(INNER_WIDTH) + "\u2518");
-
-  return lines.join("\n");
+function renderLine(row: QuotaRow, labelWidth: number, nowMs: number): string {
+  if (row.percent === null) return `${row.label.padEnd(labelWidth)}  ${row.amount ? formatAmount(row.amount) : "--"}`;
+  const percent = `${Math.round(row.percent)}%`.padStart(4);
+  const reset = formatResetCountdown(row.resetsAt, nowMs);
+  return `${row.label.padEnd(labelWidth)}  ${renderBar(row.percent, 12)} ${percent}  resets ${reset}`;
 }

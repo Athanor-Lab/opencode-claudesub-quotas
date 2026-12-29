@@ -1,43 +1,25 @@
 #!/usr/bin/env bun
-import { loadCache, refreshAndGetState } from "./cache.js";
-import { renderTuiPanel, renderDesktopPanel } from "./format.js";
+import { renderBoxedPanel, renderPanel } from "./format.js";
+import { CLAUDE_ID, createLimits } from "./limits.js";
+
+const DEFAULT_INTERVAL_MS = 90_000;
 
 const args = process.argv.slice(2);
-const mode = args.includes("--desktop") ? "desktop" : "tui";
 const watch = args.includes("--watch");
-const interval = parseInterval(args);
+const render = args.includes("--desktop") ? renderBoxedPanel : renderPanel;
+const interval = Number(args[args.indexOf("--interval") + 1]);
+const intervalMs = args.includes("--interval") && interval >= 5_000 ? interval : DEFAULT_INTERVAL_MS;
 
-async function main(): Promise<void> {
-  await loadCache();
-  const state = await refreshAndGetState();
-  render(state);
+const limits = createLimits();
 
-  if (watch) {
-    setInterval(async () => {
-      const updated = await refreshAndGetState();
-      process.stdout.write("\x1b[2J\x1b[H");
-      render(updated);
-    }, interval);
-  }
+async function print() {
+  // Claude always has a state, because its login is Claude Code's.
+  const state = (await limits.get(CLAUDE_ID, intervalMs, async () => undefined))!;
+  if (watch) process.stdout.write("\x1b[2J\x1b[H");
+  console.log(render(state, Date.now()));
+  return state;
 }
 
-function render(state: { title: string; rows: ReadonlyArray<{ label: string; percent: number; resetText: string; status: string }> }): void {
-  const output =
-    mode === "desktop"
-      ? renderDesktopPanel(state.title, state.rows)
-      : renderTuiPanel(state.title, state.rows);
-  console.log(output);
-}
-
-function parseInterval(argv: string[]): number {
-  const idx = argv.indexOf("--interval");
-  if (idx === -1 || idx + 1 >= argv.length) return 90_000;
-  const val = Number(argv[idx + 1]);
-  if (!Number.isFinite(val) || val < 5_000) return 90_000;
-  return val;
-}
-
-main().catch((err: unknown) => {
-  console.error("quota-panel: failed to start", err);
-  process.exit(1);
-});
+const state = await print();
+if (watch) setInterval(print, intervalMs);
+else if (state.error) process.exitCode = 1;

@@ -1,0 +1,304 @@
+/** @jsxImportSource @opentui/solid */
+import { usePlugin } from "@opencode/plugin/tui";
+import type { ResolvedTheme } from "@opencode/theme/tui";
+import { RGBA } from "@opentui/core";
+import type { JSX } from "@opentui/solid";
+import { createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
+import {
+  errorText,
+  formatAmount,
+  formatDollars,
+  formatNumber,
+  formatResetCountdown,
+  formatResetDay,
+} from "./format.js";
+import { barCells, EMPTY, effortDots, FULL, ROUND_END, ROUND_START, sparkline } from "./graphics.js";
+import { planStyle, plasmaColor, type RGB } from "./plasma.js";
+import { costOf, newTokens, sumTokens, type Prices } from "./session.js";
+import type { QuotaRow, QuotaState } from "./types.js";
+
+// The sidebar is 38 columns wide inside its padding. The card's border and padding take 4.
+const WIDTH = 34;
+const RECENT_MS = 10 * 60_000;
+const PLASMA_FRAME_MS = 100;
+// The scrolling part of the sidebar keeps one more column for its scrollbar.
+export const SCROLL_WIDTH = WIDTH - 1;
+
+export function Card(props: { title: string; children: JSX.Element }) {
+  const context = usePlugin();
+  // The theme's border color is too close to the sidebar background.
+  const borderColor = () => mix(context.theme.text.muted, context.theme.text.base, 0.35);
+  return (
+    <box
+      border
+      borderStyle="rounded"
+      borderColor={borderColor()}
+      title={` ${props.title} `}
+      flexDirection="column"
+      paddingLeft={1}
+      paddingRight={1}
+    >
+      {props.children}
+    </box>
+  );
+}
+
+export function Row(props: { left: JSX.Element; right: JSX.Element }) {
+  return (
+    <box flexDirection="row" justifyContent="space-between">
+      {props.left}
+      {props.right}
+    </box>
+  );
+}
+
+/** A pill that fills from green to yellow to red. Both ends stay round at any percentage. */
+function LimitBar(props: { percent: number }) {
+  const context = usePlugin();
+  const track = () => mix(context.theme.background.raised.max, context.theme.text.muted, 0.12);
+  const colors = createMemo(() => {
+    const { success, warning, error } = context.theme.text.feedback;
+    return Array.from({ length: WIDTH }, (_, cell) => {
+      const position = (cell / (WIDTH - 1)) * 2;
+      return position < 1
+        ? mix(success.base, warning.base, position)
+        : mix(warning.base, error.base, position - 1);
+    });
+  });
+  const cells = createMemo(() => {
+    const rounded = context.options["rounded"] !== false;
+    return barCells(props.percent, WIDTH).map((text, index) => {
+      const color = colors()[index]!;
+      if (rounded && index === 0) return { text: ROUND_START, fg: text === EMPTY ? track() : color };
+      if (rounded && index === WIDTH - 1) return { text: ROUND_END, fg: text === FULL ? color : track() };
+      return { text, fg: text === EMPTY ? context.theme.text.muted : color, bg: track() };
+    });
+  });
+  return (
+    <text>
+      <Index each={cells()}>
+        {(cell) => <span style={{ fg: cell().fg, bg: cell().bg ?? "transparent" }}>{cell().text}</span>}
+      </Index>
+    </text>
+  );
+}
+
+/** Slightly lighter than the theme's muted text, which is hard to read here. */
+export function labelColor(theme: ResolvedTheme): RGBA {
+  return mix(theme.text.muted, theme.text.base, 0.25);
+}
+
+function mix(from: RGBA, to: RGBA, amount: number): RGBA {
+  const [start, end] = [from.toInts(), to.toInts()];
+  const channel = (index: 0 | 1 | 2) => Math.round(start[index] + (end[index] - start[index]) * amount);
+  return RGBA.fromInts(channel(0), channel(1), channel(2));
+}
+
+/** The plan's name in Anthropic's colors, or the theme's for other providers. They flow while the terminal has focus. */
+function PlanName(props: { plan: string; isClaude: boolean }) {
+  const context = usePlugin();
+  const [time, setTime] = createSignal(Date.now());
+  const style = createMemo(() => {
+    if (props.isClaude) return planStyle(props.plan, context.themeMode);
+    const rgb = (color: RGBA) => color.toInts().slice(0, 3) as unknown as RGB;
+    const accent = rgb(context.theme.hue.accent[500]);
+    return { symbol: "\u25c6", palette: [accent, accent, rgb(context.theme.text.base)] };
+  });
+
+  let focused = true;
+  const onFocus = () => (focused = true);
+  const onBlur = () => (focused = false);
+  context.renderer.on("focus", onFocus);
+  context.renderer.on("blur", onBlur);
+  const timer = setInterval(() => {
+    if (focused && context.options["animate"] !== false && style().palette.length > 1) setTime(Date.now());
+  }, PLASMA_FRAME_MS);
+  onCleanup(() => {
+    clearInterval(timer);
+    context.renderer.off("focus", onFocus);
+    context.renderer.off("blur", onBlur);
+  });
+
+  return (
+    <text>
+      <b>
+        <For each={[...`${style().symbol} ${props.plan}`]}>
+          {(letter, index) => (
+            <span style={{ fg: RGBA.fromInts(...plasmaColor(style().palette, index(), time())) }}>{letter}</span>
+          )}
+        </For>
+      </b>
+    </text>
+  );
+}
+
+export function PlanCard(props: { state: QuotaState; now: number }) {
+  const context = usePlugin();
+  const label = () => labelColor(context.theme);
+  const percentColor = (row: QuotaRow) => {
+    const { feedback, base } = context.theme.text;
+    if (row.severity === "critical") return feedback.error.base;
+    return row.severity === "warning" ? feedback.warning.base : base;
+  };
+  // Limits that reset together share one line at the bottom.
+  const sharedReset = createMemo(() => {
+    const [first, ...others] = props.state.rows.filter((row) => row.percent !== null);
+    return first?.resetsAt && others.every((row) => row.resetsAt === first.resetsAt) ? first.resetsAt : null;
+  });
+  // Being rate limited doesn't matter while the numbers are recent.
+  const error = createMemo(() => {
+    const { error: reason, fetchedAtMs } = props.state;
+    const recent = fetchedAtMs !== null && props.now - fetchedAtMs < RECENT_MS;
+    return reason === "rate_limited" && recent ? null : reason;
+  });
+  return (
+    <Card title={props.state.name === "Claude" ? "Claude plan" : props.state.name}>
+      <Show when={props.state.plan}>
+        {(plan) => (
+          <box paddingBottom={1}>
+            <Row left={<text fg={label()}>Plan</text>} right={<PlanName plan={plan()} isClaude={props.state.name === "Claude"} />} />
+          </box>
+        )}
+      </Show>
+      <For each={props.state.rows}>
+        {(row) => (
+          <box flexDirection="column">
+            <Row
+              left={
+                <text fg={context.theme.text.base}>
+                  {row.label}
+                  <span style={{ fg: label() }}>
+                    {sharedReset() || !row.resetsAt ? "" : ` \u21bb ${formatResetCountdown(row.resetsAt, props.now)}`}
+                  </span>
+                </text>
+              }
+              right={
+                <text fg={percentColor(row)}>
+                  <b>{row.percent === null ? (row.amount ? formatAmount(row.amount) : "") : `${Math.round(row.percent)}%`}</b>
+                </text>
+              }
+            />
+            <Show when={row.percent !== null}>
+              <LimitBar percent={row.percent!} />
+            </Show>
+          </box>
+        )}
+      </For>
+      <Show when={sharedReset()}>
+        {(resetsAt) => (
+          <box paddingTop={1}>
+            <Row
+              left={<text fg={label()}>{`\u21bb resets in ${formatResetCountdown(resetsAt(), props.now)}`}</text>}
+              right={<text fg={label()}>{formatResetDay(resetsAt())}</text>}
+            />
+          </box>
+        )}
+      </Show>
+      <Show when={error()}>
+        {(reason) => (
+          <text fg={context.theme.text.feedback.warning.base}>{errorText({ name: props.state.name, error: reason() })}</text>
+        )}
+      </Show>
+      <Show when={!props.state.error && props.state.rows.length === 0}>
+        <text fg={label()}>Loading...</text>
+      </Show>
+    </Card>
+  );
+}
+
+export function SessionCard(props: { sessionID: string; prices: Prices }) {
+  const context = usePlugin();
+  const data = context.data;
+
+  const model = createMemo(() => {
+    const ref = data.session.get(props.sessionID)?.model;
+    return ref && { name: modelName(ref), effort: ref.variant };
+  });
+
+  function modelName(ref: { id: string; providerID: string }) {
+    const models = data.location.model.list(context.location) ?? [];
+    return models.find((item) => item.id === ref.id && item.providerID === ref.providerID)?.name ?? ref.id;
+  }
+
+  // The session and its subagents.
+  const usage = createMemo(() =>
+    data.session.family(props.sessionID).flatMap((id) => {
+      const session = data.session.get(id);
+      if (!session) return [];
+      return [{ modelName: session.model ? modelName(session.model) : "", tokens: session.tokens, cost: session.cost }];
+    }),
+  );
+  const totals = createMemo(() => sumTokens(usage()));
+  const cost = createMemo(() => costOf(usage(), props.prices));
+  const replies = createMemo(() =>
+    data.session.message
+      .list(props.sessionID)
+      .flatMap((message) =>
+        message.type === "assistant" && message.tokens ? [message.tokens.output + message.tokens.reasoning] : [],
+      ),
+  );
+
+  const lines = createMemo(() => {
+    const { feedback, base } = context.theme.text;
+    const { input, output, cacheWrite, cacheRead } = totals();
+    // Cache reads come after the total because they are not part of it.
+    return [
+      { icon: "\u2191", label: "input", value: input, color: feedback.info.base },
+      { icon: "\u2193", label: "output", value: output, color: feedback.error.base },
+      { icon: "\u25c6", label: "cache write", value: cacheWrite, color: feedback.warning.base },
+      { icon: "\u03a3", label: "total", value: newTokens(totals()), color: base },
+      { icon: "\u25c7", label: "cache read", value: cacheRead, color: context.theme.hue.accent[500] },
+    ];
+  });
+
+  return (
+    <Card title="Session">
+      <Show when={model()}>
+        {(current) => (
+          <Row
+            left={
+              <text fg={context.theme.text.base}>
+                <b>{current().name}</b>
+              </text>
+            }
+            right={
+              <text fg={labelColor(context.theme)}>
+                <span style={{ fg: context.theme.hue.accent[500] }}>{effortDots(current().effort ?? "") ?? ""}</span>
+                {current().effort ? ` ${current().effort}` : ""}
+              </text>
+            }
+          />
+        )}
+      </Show>
+      <For each={lines()}>
+        {(line) => (
+          <Row
+            left={
+              <text fg={labelColor(context.theme)}>
+                <span style={{ fg: line.color }}>{line.icon}</span>
+                {` ${line.label}`}
+              </text>
+            }
+            right={<text fg={line.color}>{formatNumber(line.value)}</text>}
+          />
+        )}
+      </For>
+      <Show when={cost()}>
+        {(current) => (
+          <Row
+            left={<text fg={labelColor(context.theme)}>{current().estimated ? "$ list price" : "$ cost"}</text>}
+            right={
+              <text fg={context.theme.text.feedback.success.base}>
+                <b>{`${current().estimated ? "\u2248 " : ""}${formatDollars(current().dollars)}`}</b>
+              </text>
+            }
+          />
+        )}
+      </Show>
+      <Show when={replies().length > 1}>
+        <text fg={context.theme.text.feedback.error.base}>{sparkline(replies(), SCROLL_WIDTH)}</text>
+        <text fg={labelColor(context.theme)}>output per reply</text>
+      </Show>
+    </Card>
+  );
+}

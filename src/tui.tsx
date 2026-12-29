@@ -1,0 +1,170 @@
+/** @jsxImportSource @opentui/solid */
+import { Plugin } from "@opencode/plugin/tui";
+import { createEffect, createMemo, createSignal, on, Show } from "solid-js";
+import { ActivityCard } from "./activity-card.js";
+import { createActivityTracker, createReplyWatcher } from "./activity.js";
+import { PlanCard, SessionCard } from "./cards.js";
+import { renderPanel } from "./format.js";
+import { Quotas, type LimitsOutput } from "./rpc.js";
+import { loadPrices, type Prices } from "./session.js";
+import type { QuotaState } from "./types.js";
+
+const TICK_MS = 5_000;
+const STARTUP_MAX_AGE_MS = 5 * 60_000;
+const REPLY_MIN_AGE_MS = 15_000;
+/** Failed questions in a row before saying that the server part is missing. */
+const PATIENCE = 3;
+
+const EMPTY: QuotaState = { name: "Limits", rows: [], plan: null, fetchedAtMs: null, error: null };
+
+const REFRESH_OPTIONS = [
+  { title: "After every reply (default)", value: 0 },
+  { title: "Every 30 seconds", value: 30 },
+  { title: "Every 60 seconds", value: 60 },
+  { title: "Every 90 seconds", value: 90 },
+  { title: "Every 2 minutes", value: 120 },
+  { title: "Every 5 minutes", value: 300 },
+];
+
+export default Plugin.define({
+  id: "opencode-claudesub-quotas",
+  setup(context) {
+    // 0 seconds means "after every reply".
+    const [settings, updateSettings] = context.storage.store("settings", {
+      initial: { refreshSeconds: 0 },
+    });
+    // By integration. Null is a provider that has no limits to show.
+    const [states, setStates] = createSignal<Record<string, QuotaState | null>>({});
+    const [now, setNow] = createSignal(Date.now());
+    const [prices, setPrices] = createSignal<Prices>(new Map());
+    const { session: sessions } = context.data;
+    const quotas = context.client.rpc(Quotas);
+
+    /** The integration that signs in to the provider a session uses. */
+    function providerOf(sessionID: string): string | undefined {
+      const providerID = sessions.get(sessionID)?.model?.providerID;
+      const providers = context.data.location.provider.list(context.location) ?? [];
+      return providers.find((provider) => provider.id === providerID)?.integrationID ?? providerID;
+    }
+    const current = createMemo(() => {
+      const route = context.ui.router.current();
+      return route.type === "session" ? providerOf(route.sessionID) : undefined;
+    });
+
+    let failures = 0;
+    /** Null only looks at what is already known, also from other windows. */
+    async function update(id: string | undefined, maxAgeMs: number | null) {
+      if (!id) return;
+      try {
+        const { state } = (await quotas.limits({ id, maxAgeMs })) as unknown as LimitsOutput;
+        failures = 0;
+        setStates((all) => ({ ...all, [id]: state }));
+      } catch {
+        // The server part starts a little after the sidebar.
+        if (++failures < PATIENCE) return;
+        setStates((all) => ({ ...all, [id]: { ...(all[id] ?? EMPTY), error: "no_server" } }));
+      }
+      setNow(Date.now());
+    }
+
+    function tick() {
+      const id = current();
+      if (settings.refreshSeconds > 0) return update(id, settings.refreshSeconds * 1000);
+      const known = id ? states()[id] : undefined;
+      const isSettled = known === null || Boolean(known?.fetchedAtMs);
+      return update(id, isSettled ? null : STARTUP_MAX_AGE_MS);
+    }
+
+    void loadPrices().then(setPrices);
+    // Also when the session changes to a model of another provider.
+    createEffect(on(current, (id) => void update(id, STARTUP_MAX_AGE_MS)));
+    const timer = setInterval(() => void tick(), TICK_MS);
+    const tracker = createActivityTracker();
+    const endsReply = createReplyWatcher(
+      (id) => sessions.get(id),
+      (id) => sessions.message.list(id).findLast((message) => message.type === "user")?.id,
+    );
+    const unsubscribe = context.data.listen(({ details }) => {
+      tracker.handle(details, Date.now());
+      if (settings.refreshSeconds === 0 && endsReply(details)) {
+        void update(providerOf((details.data as { sessionID: string }).sessionID), REPLY_MIN_AGE_MS);
+      }
+    });
+
+    context.ui.slot({
+      append: "sidebar.content",
+      render: (input) => (
+        <box flexDirection="column">
+          <SessionCard sessionID={input.sessionID} prices={prices()} />
+          <ActivityCard sessionID={input.sessionID} tracker={tracker} />
+        </box>
+      ),
+    });
+    context.ui.slot({
+      prepend: "sidebar.footer",
+      render: (input) => (
+        <Show when={states()[providerOf(input.sessionID) ?? ""]}>{(state) => <PlanCard state={state()} now={now()} />}</Show>
+      ),
+    });
+
+    function showPanel(title: string | null, duration: number) {
+      const state = states()[current() ?? ""];
+      if (!state) return context.ui.toast.show({ message: "This provider doesn't tell its limits", variant: "info" });
+      context.ui.toast.show({
+        title: title ?? (state.name === "Claude" ? "Claude plan" : state.name),
+        message: renderPanel(state, Date.now()),
+        variant: state.error ? "warning" : "info",
+        duration,
+      });
+    }
+
+    context.keymap.layer(() => ({
+      mode: "global",
+      commands: [
+        {
+          id: "quota.show",
+          title: "Limits: show limits",
+          group: "Quota",
+          palette: true,
+          slash: { name: "quota" },
+          run: () => showPanel(null, 8000),
+        },
+        {
+          id: "quota.now",
+          title: "Limits: refresh now",
+          group: "Quota",
+          palette: true,
+          slash: { name: "quota-now" },
+          run: async () => {
+            await update(current(), 0);
+            showPanel(states()[current() ?? ""]?.error ? "Refresh failed" : "Limits refreshed", 5000);
+          },
+        },
+        {
+          id: "quota.refresh",
+          title: "Limits: set refresh interval",
+          group: "Quota",
+          palette: true,
+          slash: { name: "quota-refresh" },
+          run: async () => {
+            const seconds = await context.ui.dialog.select({
+              title: "Refresh the limits",
+              current: settings.refreshSeconds,
+              options: REFRESH_OPTIONS,
+            });
+            if (seconds === undefined) return;
+            await updateSettings((draft) => {
+              draft.refreshSeconds = seconds;
+            });
+            void tick();
+          },
+        },
+      ],
+    }));
+
+    return () => {
+      clearInterval(timer);
+      unsubscribe();
+    };
+  },
+});
