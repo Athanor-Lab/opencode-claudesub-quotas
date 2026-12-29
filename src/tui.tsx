@@ -6,7 +6,8 @@ import { createActivityTracker, createReplyWatcher } from "./activity.js";
 import { PlanCard, SessionCard } from "./cards.js";
 import { renderPanel } from "./format.js";
 import { Quotas, type LimitsOutput } from "./rpc.js";
-import { loadPrices, type Prices } from "./session.js";
+import { loadPrices } from "./pricing.js";
+import type { Prices } from "./session.js";
 import type { QuotaState } from "./types.js";
 
 const TICK_MS = 5_000;

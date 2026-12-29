@@ -1,6 +1,6 @@
 # opencode-claudesub-quotas
 
-Shows what is left of your AI plan or credits, the session's token usage and what the agents are doing in the OpenCode sidebar. Requires OpenCode 2.5.1 or later. For OpenCode V1, use the [`v1` branch](https://github.com/Athanor-Lab/opencode-claudesub-quotas/tree/v1).
+Shows what is left of your AI plan or credits, the session's token usage and what the agents are doing in the OpenCode sidebar, and in a column of the [desktop app](#desktop-app). Requires OpenCode 2.5.1 or later. For OpenCode V1, use the [`v1` branch](https://github.com/Athanor-Lab/opencode-claudesub-quotas/tree/v1).
 
 ```text
 ╭─ Session ─────────────────────────╮
@@ -52,7 +52,7 @@ claude-opus-5-6	0.000004	0.00002	0.000005	0.0000002
 
 The columns are model, input, output, cache write and cache read. A model is looked up by its ID, then by its name. When only some of the models have a price, the card shows their sum with `≥` in front, and when none has one the cost is left out.
 
-**Activity** appears while the session works. It shows the reasoning or reply being written with its speed, running tools, the last three files written and every subagent with its current step. The time and the tokens of a subagent are of its last round, from when it was woken up. The tokens arrive when a step ends, and are left out when the start of the round can't be read. Click a subagent to open its session, and press Esc to come back. Files and finished subagents stay until your next prompt. Counts marked with `~` are estimated from the text length.
+**Activity** appears while the session works. It shows the reasoning or reply being written with its speed, running tools, the last three files written and every subagent at work with its current step. The time and the tokens of a subagent are of its last round, from when it was woken up. The tokens arrive when a step ends, and are left out when the start of the round can't be read. Click a subagent to open its session, and press Esc to come back. A subagent leaves the card when it finishes, and its tokens stay in the session's total. Files, and subagents that failed or were interrupted, stay until your next prompt. Counts marked with `~` are estimated from the text length.
 
 With the Claude Agent provider, OpenCode only learns about a file once Claude has finished writing it, so the card shows `working` until then. Replies that follow a tool call also tend to arrive in one piece. Providers that stream tool inputs show the file and its size while it is being written.
 
@@ -118,6 +118,21 @@ Both options are on by default. They go in `~/.config/opencode/cli.json`:
 - `animate` moves the colors of the plan's name.
 - `rounded` rounds the ends of the bars. Turn it off if your font has no Powerline glyphs.
 
+## Desktop app
+
+The same three cards show at the right of OpenCode Desktop while a session is on screen. List the plugin in `opencode.jsonc` as under [Install](#install): the app finds it there and asks to enable it the first time, and again after an update changes its files. It only asks to call the plugin's server part.
+
+The **Limits** button in the title bar, or *Limits: show or hide the column* in the command palette, hides and shows the column. Windows narrower than 960 points leave it out.
+
+It differs from the terminal in a few places:
+
+- The plan's name is a still badge.
+- A click on a subagent opens it, and Esc goes back.
+- The server part reads `~/.claude/pricing.tsv`, so the file has to be on the machine where the server runs.
+- `animate`, `rounded` and the `/quota` commands are for the terminal only.
+
+It was tested with OpenCode Desktop 2.6.7.
+
 ## Commands
 
 | Command | What it does |
@@ -159,6 +174,8 @@ bun install
 bun run test
 bun run typecheck
 ```
+
+The desktop app only reads the files in `gui/`, so `gui/init.js` is a committed bundle of `src/gui`. Run `bun run build:gui` after changing anything it uses; a test fails while it is out of date.
 
 ## License
 

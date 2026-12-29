@@ -1,7 +1,16 @@
 import type { OpenCodeEvent } from "@opencode/client";
 import { expect, test } from "bun:test";
-import { createActivityTracker, createReplyWatcher, pathOf, SPEED_SAMPLES, speedOf, targetOf } from "./activity.js";
-import { formatElapsed, truncateEnd, truncateStart } from "./format.js";
+import {
+  agentState,
+  createActivityTracker,
+  createReplyWatcher,
+  pathOf,
+  SPEED_SAMPLES,
+  speedOf,
+  targetOf,
+} from "./activity.js";
+import { truncateEnd, truncateStart } from "./columns.js";
+import { formatElapsed } from "./format.js";
 
 const S = "ses_1";
 
@@ -134,4 +143,20 @@ test("keeps as many samples of the speed as the card draws", () => {
   expect(activity.samples).toHaveLength(SPEED_SAMPLES);
   const speed = speedOf(activity, SPEED_SAMPLES, 59 * HALF_SECOND);
   expect([speed[0], speed.at(-1)]).toEqual([60 - SPEED_SAMPLES + 1, 60]);
+});
+
+test("a subagent leaves the card when it finishes, and one that failed stays until the next prompt", () => {
+  const agent = (outcome?: string) => ({ ...(outcome ? { outcome } : {}), time: { idle: 100, updated: 50 } });
+  expect(agentState(agent(), true, false, 0)).toBe("running");
+  expect(agentState(agent("succeeded"), false, false, 0)).toBeNull();
+  // Read from the server after a restart, without how it ended.
+  expect(agentState(agent(), false, false, 0)).toBeNull();
+  // Its own subagents still work, so it will go on.
+  expect(agentState(agent("succeeded"), false, true, 0)).toBe("waiting");
+  expect([agentState(agent("failed"), false, false, 90), agentState(agent("interrupted"), false, false, 90)]).toEqual([
+    "failed",
+    "failed",
+  ]);
+  expect(agentState(agent("failed"), false, false, 110)).toBeNull();
+  expect(agentState(agent("failed"), true, false, 110)).toBe("running");
 });

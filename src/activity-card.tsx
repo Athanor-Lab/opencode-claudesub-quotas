@@ -1,10 +1,20 @@
 /** @jsxImportSource @opentui/solid */
 import { usePlugin } from "@opencode/plugin/tui";
 import { createEffect, createMemo, createSignal, Index, onCleanup, Show } from "solid-js";
-import { estimateTokens, pathOf, SPEED_SAMPLES, speedOf, targetOf, type ActivityTracker, type ToolCall } from "./activity.js";
+import {
+  agentState,
+  estimateTokens,
+  pathOf,
+  SPEED_SAMPLES,
+  speedOf,
+  targetOf,
+  type ActivityTracker,
+  type ToolCall,
+} from "./activity.js";
 import { Card, labelColor, roomBeside, Row, WIDTH } from "./cards.js";
+import { truncateEnd, truncateStart } from "./columns.js";
 import { descendants } from "./family.js";
-import { formatElapsed, formatTokens, truncateEnd, truncateStart } from "./format.js";
+import { formatElapsed, formatTokens } from "./format.js";
 import { FRAME_MS, sparkline, spinner } from "./graphics.js";
 import { createRoundReader, lastRound } from "./round.js";
 import { newTokens, sumTokens } from "./session.js";
@@ -34,7 +44,8 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
 
   // Turns are not enough: a background agent that finishes starts a new one.
   const lastPromptMs = createMemo(
-    () => sessions.message.list(props.sessionID).findLast((message) => message.type === "user")?.time.created ?? Infinity,
+    () =>
+      sessions.message.list(props.sessionID).findLast((message) => message.type === "user")?.time.created ?? Infinity,
   );
   const tokensOf = createRoundReader(sessions.message, context.client.message);
   const isRunning = (id: string) => sessions.status(id) === "running";
@@ -100,19 +111,22 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   }
 
   function agentLines(time: number): Line[] {
-    const shown = agents().filter((id) => {
-      const times = sessions.get(id)?.time;
-      return isRunning(id) || (times !== undefined && (times.idle ?? times.updated) >= lastPromptMs());
-    });
-    const ordered = [...shown.filter(isRunning), ...shown.filter((id) => !isRunning(id)).reverse()];
-
-    return ordered.flatMap((id): Line[] => {
+    const shown = agents().flatMap((id) => {
       const session = sessions.get(id);
-      if (!session) return [];
-      const running = isRunning(id);
-      const round = lastRound(session.time, props.tracker.get(id), running ? time : null);
+      const state =
+        session && agentState(session, isRunning(id), descendants(sessions, id).some(isRunning), lastPromptMs());
+      return state ? [{ id, session, state }] : [];
+    });
+    const ordered = [
+      ...shown.filter((agent) => agent.state !== "failed"),
+      ...shown.filter((agent) => agent.state === "failed").reverse(),
+    ];
+
+    return ordered.flatMap(({ id, session, state }): Line[] => {
+      const failed = state === "failed";
+      const round = lastRound(session.time, props.tracker.get(id), failed ? null : time);
       const elapsed = formatElapsed(round.endMs - round.startMs);
-      const failed = session.outcome === "failed" || session.outcome === "interrupted";
+      const step = failed ? session.outcome : state === "waiting" ? state : currentStep(id);
       const used = tokensOf(id, round);
       const tokens = used && newTokens(sumTokens(used.map((tokens) => ({ tokens }))));
       return [
@@ -121,14 +135,14 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
           icon: "\u2699",
           tone: "warning",
           text: session.title ?? "subagent",
-          right: `${running ? spinner(time) : failed ? "\u2717" : "\u2713"} ${elapsed}`,
-          rightTone: running ? "info" : failed ? "error" : "success",
+          right: `${failed ? "\u2717" : spinner(time)} ${elapsed}`,
+          rightTone: failed ? "error" : "info",
         },
         {
           agentID: id,
           icon: " ",
           tone: "label",
-          text: [session.agent, running ? currentStep(id) : failed ? session.outcome : "done"].filter(Boolean).join(" \u00b7 "),
+          text: [session.agent, step].filter(Boolean).join(" \u00b7 "),
           // A step tells its tokens when it ends, so at first they aren't known either.
           right: tokens ? `${formatTokens(tokens)} tok` : "",
           rightTone: "label",
@@ -152,7 +166,9 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
 
   function relative(path: string): string {
     const directory = sessions.get(props.sessionID)?.location.directory;
-    return directory && path.startsWith(`${directory}/`) ? path.slice(directory.length + 1) : context.ui.format.path(path);
+    return directory && path.startsWith(`${directory}/`)
+      ? path.slice(directory.length + 1)
+      : context.ui.format.path(path);
   }
 
   function speedLine(speed: string, chars: number): Line {

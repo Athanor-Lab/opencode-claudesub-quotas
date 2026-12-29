@@ -1,0 +1,221 @@
+/** The three cards as native nodes. Only semantic colors, so they follow the theme. */
+import { effortDots } from "../graphics.js";
+import { planStyle } from "../plasma.js";
+import type { Severity } from "../types.js";
+import type { Ui, UiNode, UiProps } from "./host.js";
+import type { Line, PlanCard, SessionCard } from "./model.js";
+
+export const COLUMN_WIDTH = 280;
+
+const CARD: UiProps = { fill: "bg-base", border: "border-weak", radius: 10, pad: 12, gap: 8 };
+const LABEL: UiProps = { size: 12, color: "text-weak", noWrap: true };
+const VALUE: UiProps = { size: 12, color: "text-base", tabular: true, noWrap: true };
+const HINT: UiProps = { size: 11, color: "text-weaker", tabular: true, noWrap: true };
+/** As large as the text beside it, so both sit on one line. */
+const ASIDE: UiProps = { ...VALUE, color: "text-weaker" };
+/** Text that takes the room left in a row and ends with an ellipsis. */
+const FILL: UiProps = { grow: 1, shrink: true, minW: 0, truncate: true };
+
+const SEVERITY: Record<Severity, { tone: string; color: string }> = {
+  normal: { tone: "success", color: "text-strong" },
+  warning: { tone: "warning", color: "status-warning" },
+  critical: { tone: "danger", color: "status-danger" },
+};
+
+export interface Cards {
+  session: SessionCard | null;
+  activity: Line[];
+  plan: PlanCard | null;
+}
+
+export function createView(ui: Ui) {
+  const row = (children: UiNode[], props: UiProps = {}) =>
+    ui.row({ w: "full", gap: 8, align: "center", ...props }, children);
+  const pair = (left: string, right: string, leftStyle = LABEL, rightStyle = VALUE) =>
+    row([ui.text(left, { ...leftStyle, ...FILL }), ui.text(right, rightStyle)]);
+  const card = (title: string, children: UiNode[], extra?: UiNode) =>
+    ui.col({ key: title, w: "full", ...CARD }, [
+      row([ui.text(title, { size: 12, weight: "medium", color: "text-strong", ...FILL }), ...(extra ? [extra] : [])], {
+        h: 18,
+      }),
+      ...children,
+    ]);
+
+  function effort(level: string): UiNode[] {
+    const dots = effortDots(level);
+    return [
+      ...(dots
+        ? [
+            ui.row(
+              { gap: 2, align: "center", label: `Effort: ${level}` },
+              [...dots].map((dot, index) =>
+                ui.col({ key: `dot-${index}`, w: 5, h: 5, radius: 3, fill: dot === "\u25cf" ? "accent" : "surface-4" }),
+              ),
+            ),
+          ]
+        : []),
+      ui.text(level, LABEL),
+    ];
+  }
+
+  function sessionCard(data: SessionCard): UiNode {
+    return card("Session", [
+      ...(data.model
+        ? [
+            row([
+              ui.text(data.model, { size: 13, weight: "medium", color: "text-strong", ...FILL }),
+              ...(data.effort ? effort(data.effort) : []),
+            ]),
+          ]
+        : []),
+      ui.col(
+        { w: "full", gap: 4 },
+        data.tokens.map((line) => pair(line.label, line.value)),
+      ),
+      ui.divider(),
+      ui.col({ w: "full", gap: 4 }, [
+        pair(
+          "Total",
+          data.total,
+          { ...LABEL, color: "text-strong" },
+          { ...VALUE, weight: "semibold", color: "text-strong" },
+        ),
+        // After the total because it is not part of it.
+        pair("Cache read", data.cacheRead, { ...LABEL, color: "text-weaker" }, { ...VALUE, color: "text-weak" }),
+        ...(data.cost ? [pair(data.cost.label, data.cost.value)] : []),
+      ]),
+      ...(data.replies.length
+        ? [
+            ui.col({ w: "full", gap: 2 }, [
+              ui.chart({
+                kind: "sparkline",
+                w: "full",
+                h: 24,
+                height: 24,
+                series: [{ values: data.replies, color: "accent" }],
+              }),
+              ui.text("Output per reply", HINT),
+            ]),
+          ]
+        : []),
+    ]);
+  }
+
+  function mark(line: Line): UiNode {
+    const icon =
+      line.tone === "success"
+        ? ui.icon("check", { size: 14, color: "status-success" })
+        : line.tone === "danger"
+          ? ui.icon("circle-x", { size: 14, color: "status-danger" })
+          : line.tone === "running"
+            ? ui.loader({ size: 12 })
+            : null;
+    return ui.col({ w: 14, h: 16, center: true }, icon ? [icon] : []);
+  }
+
+  function activityLine(line: Line, index: number, open: (sessionID: string) => void): UiNode {
+    const head = row([mark(line), ui.text(line.text, { ...VALUE, ...FILL }), ui.text(line.right, ASIDE)], { gap: 6 });
+    const below: UiNode[] = [];
+    if (line.detail) {
+      below.push(
+        row([ui.text(line.detail.text, { ...HINT, ...FILL }), ui.text(line.detail.right, HINT)], { pl: 20, gap: 6 }),
+      );
+    }
+    if (line.speed) {
+      below.push(
+        row(
+          [
+            ui.chart({
+              kind: "sparkline",
+              grow: 1,
+              h: 16,
+              height: 16,
+              series: [{ values: line.speed.values, color: "accent" }],
+            }),
+            ui.text(line.speed.tokens, HINT),
+          ],
+          { pl: 20, gap: 6 },
+        ),
+      );
+    }
+    const agentID = line.agentID;
+    return ui.col(
+      {
+        key: agentID ? `agent-${agentID}` : `line-${index}`,
+        w: "full",
+        gap: 2,
+        // The hover fill reaches past the text, so the text stays aligned with the other lines.
+        mx: -4,
+        px: 4,
+        py: 2,
+        radius: 6,
+        ...(agentID
+          ? {
+              hover: "surface-hover",
+              press: "surface-press",
+              focusable: true,
+              cursor: "pointer",
+              role: "button",
+              label: `Open ${line.text}`,
+              onPress: () => open(agentID),
+            }
+          : {}),
+      },
+      [head, ...below],
+    );
+  }
+
+  function planCard(data: PlanCard): UiNode {
+    const style = data.plan && data.isClaude ? planStyle(data.plan, "dark") : null;
+    const badge = data.plan
+      ? ui.badge({ text: style ? `${style.symbol} ${data.plan}` : data.plan, variant: "accent" })
+      : undefined;
+    return card(
+      data.title,
+      [
+        ...data.rows.map((item) =>
+          ui.col({ key: item.label, w: "full", gap: 4 }, [
+            pair(item.label, item.value, LABEL, { ...VALUE, weight: "semibold", color: SEVERITY[item.severity].color }),
+            ...(item.percent === null
+              ? []
+              : [
+                  ui.progressBar({
+                    w: "full",
+                    value: item.percent,
+                    max: 100,
+                    height: 6,
+                    tone: SEVERITY[item.severity].tone,
+                    label: item.label,
+                  }),
+                ]),
+            ...(item.reset ? [ui.text(item.reset, HINT)] : []),
+          ]),
+        ),
+        ...(data.reset ? [pair(data.reset.left, data.reset.right, HINT, HINT)] : []),
+        ...(data.error ? [ui.text(data.error, { size: 12, color: "status-warning", wrap: true })] : []),
+        ...(data.loading ? [row([ui.loader({ size: 12 }), ui.text("Loading\u2026", LABEL)], { gap: 6 })] : []),
+      ],
+      badge,
+    );
+  }
+
+  return function column(cards: Cards, open: (sessionID: string) => void): UiNode {
+    const content = [
+      ...(cards.session ? [sessionCard(cards.session)] : []),
+      ...(cards.activity.length
+        ? [
+            card("Activity", [
+              ui.col(
+                { w: "full", gap: 2 },
+                cards.activity.map((line, index) => activityLine(line, index, open)),
+              ),
+            ]),
+          ]
+        : []),
+      ...(cards.plan ? [planCard(cards.plan)] : []),
+    ];
+    return ui.col({ w: COLUMN_WIDTH, h: "full", pr: 7, pb: 7 }, [
+      ui.col({ w: "full", h: "full", gap: 8, scrollY: true }, content),
+    ]);
+  };
+}

@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin";
 import { createLimits } from "./limits.js";
+import { loadPrices } from "./pricing.js";
 import type { Credential } from "./providers/types.js";
 import { Quotas, type LimitsInput } from "./rpc.js";
 
@@ -22,6 +23,7 @@ export default Plugin.define({
         const { id, maxAgeMs } = input as LimitsInput;
         return { state: await limits.get(id, maxAgeMs, credentialOf) };
       },
+      prices: async () => ({ prices: Object.fromEntries(await loadPrices()) }),
     });
   },
 });

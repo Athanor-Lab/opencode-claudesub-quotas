@@ -1,10 +1,13 @@
 import type { Amount, QuotaRow, QuotaState } from "./types.js";
 
-const numbers = new Intl.NumberFormat("en-US");
-const cents = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
+/** "1,234,567" or "1,234.5". By hand, because the desktop window has no `Intl`. */
 export function formatNumber(value: number): string {
-  return numbers.format(value);
+  return group(String(value));
+}
+
+function group(digits: string): string {
+  const [whole, fraction] = digits.split(".") as [string, string?];
+  return whole.replace(/\B(?=(\d{3})+$)/g, ",") + (fraction ? `.${fraction}` : "");
 }
 
 /** "999", "107K", "6.4M" or "790M". */
@@ -17,7 +20,7 @@ export function formatTokens(value: number): string {
 }
 
 export function formatDollars(value: number): string {
-  return `$${cents.format(value)}`;
+  return `$${formatCents(value)}`;
 }
 
 /** Whole percentages. Only a limit that isn't used says 0%, and only one that is used up says 100%. */
@@ -30,7 +33,11 @@ export function formatPercent(percent: number): string {
 export function formatAmount({ value, unit }: Amount): string {
   if (!/^[A-Z]{3}$/.test(unit)) return `${formatNumber(Math.round(value * 100) / 100)} ${unit}`;
   const symbol = ({ USD: "$", EUR: "€", GBP: "£", CNY: "¥" } as Record<string, string>)[unit] ?? `${unit} `;
-  return `${value < 0 ? "-" : ""}${symbol}${cents.format(Math.abs(value))}`;
+  return `${value < 0 ? "-" : ""}${symbol}${formatCents(Math.abs(value))}`;
+}
+
+function formatCents(value: number): string {
+  return group(value.toFixed(2));
 }
 
 /** What went wrong, and how to fix it when the user can. */
@@ -76,7 +83,9 @@ export function formatSpan(ms: number): string {
   const minutes = Math.max(1, Math.floor(ms / 60_000));
   const hours = Math.floor(minutes / 60);
   const [big, small] =
-    hours >= 24 ? [`${Math.floor(hours / 24)}d`, hours % 24 && `${hours % 24}h`] : [hours && `${hours}h`, minutes % 60 && `${minutes % 60}m`];
+    hours >= 24
+      ? [`${Math.floor(hours / 24)}d`, hours % 24 && `${hours % 24}h`]
+      : [hours && `${hours}h`, minutes % 60 && `${minutes % 60}m`];
   return [big, small].filter(Boolean).join(" ");
 }
 
@@ -93,50 +102,19 @@ function pad(value: number): string {
   return String(value).padStart(2, "0");
 }
 
-/** The columns a text takes in the terminal: two for an emoji or a Chinese character, none for a combining accent. */
-export const columnsOf = (text: string): number => Bun.stringWidth(text);
-
-/** Keeps the start of a text, in a width in columns. */
-export function truncateEnd(text: string, width: number): string {
-  return truncate(text, width, (kept) => `${kept.join("")}\u2026`);
-}
-
-/** Keeps the end of a text, for paths. */
-export function truncateStart(text: string, width: number): string {
-  return truncate(text, width, (kept) => `\u2026${kept.reverse().join("")}`, true);
-}
-
-const characters = new Intl.Segmenter();
-
-function truncate(text: string, width: number, join: (kept: string[]) => string, fromEnd = false): string {
-  const line = text.replace(/[\r\n\t]+/g, " ");
-  if (columnsOf(line) <= width) return line;
-  if (width < 1) return "";
-  const all = Array.from(characters.segment(line), ({ segment }) => segment);
-  if (fromEnd) all.reverse();
-  // One column is for the dots.
-  let room = width - 1;
-  const end = all.findIndex((character) => (room -= columnsOf(character)) < 0);
-  return join(all.slice(0, end));
-}
-
 export function renderBar(percent: number, width: number): string {
   const value = clampPercent(percent);
   const filled = Math.min(Math.round((value / 100) * width), value < 100 ? width - 1 : width);
   return "\u2588".repeat(filled) + "\u2591".repeat(width - filled);
 }
 
-const resetDay = new Intl.DateTimeFormat("en-US", {
-  weekday: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /** Formats a reset time in the local time zone: "Tue 12:00". */
 export function formatResetDay(resetsAt: string): string {
   const time = new Date(resetsAt);
-  return Number.isNaN(time.getTime()) ? "--" : resetDay.format(time);
+  if (Number.isNaN(time.getTime())) return "--";
+  return `${WEEKDAYS[time.getDay()]} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
 }
 
 /** Renders the limits as plain text, one line each. */

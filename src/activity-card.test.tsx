@@ -57,14 +57,15 @@ test("shows a subagent, which opens on click", async () => {
     id: "child",
     parentID: "main",
     title: "Review the change",
+    outcome: "failed",
     agent: "general",
     time,
     messages: [user(990), step(1_005, 12)],
   });
   const { rows, screen } = await show(context);
   const texts = await rows();
-  expect(texts[0]).toMatch(/^\u2699 Review the change +\u2713 4s$/);
-  expect(texts[1]).toMatch(/^  general \u00b7 done +12 tok$/);
+  expect(texts[0]).toMatch(/^\u2699 Review the change +\u2717 4s$/);
+  expect(texts[1]).toMatch(/^  general \u00b7 failed +12 tok$/);
   await screen.mockMouse.click(6, 1);
   expect(context.opened).toEqual([{ type: "session", sessionID: "child" }]);
 });
@@ -123,12 +124,22 @@ test("has a timer only while something works, and draws once more at the end", a
 
 describe("a subagent's last round", () => {
   /** Woken up twice: it worked for a minute, then again from `busy`. */
+  // A subagent that finishes leaves the card, and one that failed stays.
   function wokenTwice(busy: number, messages: object[], info: object = {}) {
     const context = createContext();
     context.addSession({ id: "main", messages: [user(0)] });
     const time = { created: 1_000, updated: busy + 4_000, busy, idle: busy + 4_000 };
     const total = tokens(0, 1_827_048);
-    context.addSession({ id: "child", parentID: "main", agent: "general", tokens: total, time, messages, ...info });
+    context.addSession({
+      id: "child",
+      parentID: "main",
+      agent: "general",
+      tokens: total,
+      time,
+      messages,
+      outcome: "failed",
+      ...info,
+    });
     return context;
   }
   const round = (busy: number) => [user(busy - 5), step(busy + 5, 300), step(busy + 2_000, 45)];
@@ -137,8 +148,8 @@ describe("a subagent's last round", () => {
   test("time and tokens are of the same round, once finished", async () => {
     const { rows } = await show(wokenTwice(100_000, [...BEFORE, ...round(100_000)]));
     const texts = await rows();
-    expect(texts[0]).toEndWith("\u2713 4s");
-    expect(texts[1]).toMatch(/^  general \u00b7 done +345 tok$/);
+    expect(texts[0]).toEndWith("\u2717 4s");
+    expect(texts[1]).toMatch(/^  general \u00b7 failed +345 tok$/);
   });
 
   test("and while it works", async () => {
@@ -165,7 +176,7 @@ describe("a subagent's last round", () => {
     const context = wokenTwice(100_000, messages.slice(-1));
     context.stored["child"] = [...BEFORE, ...messages] as never;
     const { rows } = await show(context);
-    expect((await rows())[1]!.trimEnd()).toBe("  general \u00b7 done");
+    expect((await rows())[1]!.trimEnd()).toBe("  general \u00b7 failed");
     await Bun.sleep(30);
     expect((await rows())[1]).toMatch(/ 345 tok$/);
     // Only as far back as the round's start.
@@ -176,7 +187,7 @@ describe("a subagent's last round", () => {
     const context = wokenTwice(100_000, [step(102_000, 45)]);
     const { rows } = await show(context);
     await Bun.sleep(30);
-    expect((await rows())[1]!.trimEnd()).toBe("  general \u00b7 done");
+    expect((await rows())[1]!.trimEnd()).toBe("  general \u00b7 failed");
     expect(context.reads).toEqual(["sync child", "list child"]);
   });
 });

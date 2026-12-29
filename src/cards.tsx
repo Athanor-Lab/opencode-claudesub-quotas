@@ -5,8 +5,8 @@ import { RGBA } from "@opentui/core";
 import type { JSX } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
 import { descendants } from "./family.js";
+import { columnsOf, truncateEnd } from "./columns.js";
 import {
-  columnsOf,
   errorText,
   formatAmount,
   formatDollars,
@@ -15,7 +15,6 @@ import {
   formatResetCountdown,
   formatResetDay,
   formatSpan,
-  truncateEnd,
 } from "./format.js";
 import { barCells, EMPTY, effortDots, FULL, PACE, paceCell, ROUND_END, ROUND_START, sparkline } from "./graphics.js";
 import { planStyle, plasmaColor, type RGB } from "./plasma.js";
@@ -76,9 +75,7 @@ function LimitBar(props: { percent: number; pace: number | null }) {
     const { success, warning, error } = context.theme.text.feedback;
     return Array.from({ length: WIDTH }, (_, cell) => {
       const position = (cell / (WIDTH - 1)) * 2;
-      return position < 1
-        ? mix(success.base, warning.base, position)
-        : mix(warning.base, error.base, position - 1);
+      return position < 1 ? mix(success.base, warning.base, position) : mix(warning.base, error.base, position - 1);
     });
   });
   const cells = createMemo(() => {
@@ -190,7 +187,10 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
       <Show when={props.state.plan}>
         {(plan) => (
           <box paddingBottom={1}>
-            <Row left={<text fg={label()}>Plan</text>} right={<PlanName plan={fitPlan(plan())} isClaude={props.state.name === "Claude"} />} />
+            <Row
+              left={<text fg={label()}>Plan</text>}
+              right={<PlanName plan={fitPlan(plan())} isClaude={props.state.name === "Claude"} />}
+            />
           </box>
         )}
       </Show>

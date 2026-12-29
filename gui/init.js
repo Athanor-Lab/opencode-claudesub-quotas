@@ -1,0 +1,1034 @@
+// Built from src/gui by `bun run build:gui`. Don't edit.
+// src/types.ts
+var RPC_ID = "opencode-claudesub-quotas";
+
+// src/activity.ts
+var CHARS_PER_TOKEN = 4;
+var SAMPLE_MS = 500;
+var SPEED_SAMPLES = 18;
+var MAX_FILES = 3;
+var MAX_RAW = 2000;
+var FILE_TOOLS = new Set(["write", "edit", "patch"]);
+function createReplyWatcher(getSession, lastPromptID) {
+  const answered = new Map;
+  return (event) => {
+    switch (event.type) {
+      case "session.execution.succeeded":
+      case "session.execution.failed":
+      case "session.execution.interrupted": {
+        const { sessionID } = event.data;
+        const session = getSession(sessionID);
+        const promptID = lastPromptID(sessionID);
+        if (!session || session.parentID || !promptID || answered.get(sessionID) === promptID)
+          return false;
+        answered.set(sessionID, promptID);
+        return true;
+      }
+      default:
+        return false;
+    }
+  };
+}
+function createActivityTracker() {
+  const sessions = new Map;
+  function handle(event, nowMs) {
+    if (event.type === "session.deleted") {
+      sessions.delete(event.data.sessionID);
+      return;
+    }
+    switch (event.type) {
+      case "session.reasoning.started":
+      case "session.text.started": {
+        const kind = event.type === "session.text.started" ? "reply" : "reasoning";
+        activityOf(event.data.sessionID, nowMs).stream = { kind, chars: 0, sinceMs: nowMs };
+        return;
+      }
+      case "session.reasoning.delta":
+      case "session.text.delta": {
+        const activity = activityOf(event.data.sessionID, nowMs);
+        const kind = event.type === "session.text.delta" ? "reply" : "reasoning";
+        if (activity.stream?.kind !== kind)
+          activity.stream = { kind, chars: 0, sinceMs: nowMs };
+        activity.stream.chars += event.data.delta.length;
+        sample(activity, event.data.delta.length, nowMs);
+        return;
+      }
+      case "session.reasoning.ended":
+      case "session.text.ended":
+        activityOf(event.data.sessionID, nowMs).stream = null;
+        return;
+      case "session.tool.input.started": {
+        const { id, name, sessionID } = event.data;
+        const activity = activityOf(sessionID, nowMs);
+        activity.stream = null;
+        activity.tools.push({ id, name, input: null, raw: "", chars: 0, sinceMs: nowMs });
+        return;
+      }
+      case "session.tool.input.delta": {
+        const activity = activityOf(event.data.sessionID, nowMs);
+        const tool = activity.tools.find((item) => item.id === event.data.id);
+        if (!tool)
+          return;
+        tool.chars += event.data.delta.length;
+        if (tool.raw.length < MAX_RAW)
+          tool.raw += event.data.delta;
+        sample(activity, event.data.delta.length, nowMs);
+        return;
+      }
+      case "session.tool.called": {
+        const tool = activityOf(event.data.sessionID, nowMs).tools.find((item) => item.id === event.data.id);
+        if (!tool)
+          return;
+        tool.input = event.data.input;
+        tool.sinceMs = nowMs;
+        return;
+      }
+      case "session.tool.success":
+      case "session.tool.failed": {
+        const activity = activityOf(event.data.sessionID, nowMs);
+        const tool = activity.tools.find((item) => item.id === event.data.id);
+        activity.tools = activity.tools.filter((item) => item !== tool);
+        const path = tool && FILE_TOOLS.has(tool.name) ? pathOf(tool) : null;
+        if (!tool || !path)
+          return;
+        activity.files = [
+          ...activity.files.filter((file) => file.path !== path),
+          { path, tokens: inputTokens(tool), failed: event.type === "session.tool.failed", atMs: nowMs }
+        ].slice(-MAX_FILES);
+        return;
+      }
+      case "session.execution.started":
+      case "session.execution.succeeded":
+      case "session.execution.failed":
+      case "session.execution.interrupted": {
+        const activity = activityOf(event.data.sessionID, nowMs);
+        activity.stream = null;
+        activity.tools = [];
+        activity[event.type === "session.execution.started" ? "startedMs" : "endedMs"] = event.created ?? nowMs;
+      }
+    }
+  }
+  function activityOf(sessionID, nowMs) {
+    const activity = sessions.get(sessionID) ?? empty(nowMs);
+    sessions.set(sessionID, activity);
+    activity.lastEventMs = nowMs;
+    return activity;
+  }
+  return { handle, get: (sessionID) => sessions.get(sessionID) };
+}
+function empty(nowMs) {
+  return { stream: null, tools: [], files: [], lastEventMs: nowMs, startedMs: null, endedMs: null, samples: [] };
+}
+function sample(activity, chars, nowMs) {
+  const slot = Math.floor(nowMs / SAMPLE_MS);
+  const last = activity.samples.at(-1);
+  if (last?.slot === slot)
+    last.chars += chars;
+  else
+    activity.samples = [...activity.samples, { slot, chars }].slice(-SPEED_SAMPLES);
+}
+function speedOf(activity, count, nowMs) {
+  const bySlot = new Map(activity.samples.map((item) => [item.slot, item.chars]));
+  const current = Math.floor(nowMs / SAMPLE_MS);
+  return Array.from({ length: count }, (_, index) => bySlot.get(current - count + 1 + index) ?? 0);
+}
+function estimateTokens(chars) {
+  return Math.ceil(chars / CHARS_PER_TOKEN);
+}
+function pathOf(tool) {
+  if (tool.input) {
+    const path = tool.input["path"] ?? tool.input["filePath"];
+    if (typeof path === "string")
+      return path;
+    const patch = Object.values(tool.input).find((value) => typeof value === "string");
+    return typeof patch === "string" ? patchedFile(patch) : null;
+  }
+  const match = /"(?:path|filePath)"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(tool.raw);
+  if (!match)
+    return patchedFile(tool.raw);
+  try {
+    return JSON.parse(match[1]);
+  } catch {
+    return null;
+  }
+}
+function patchedFile(patch) {
+  return /\*\*\* (?:Add|Update|Delete) File: (.+?)(?:\\n|\n|$)/.exec(patch)?.[1] ?? null;
+}
+function inputTokens(tool) {
+  const text = Object.entries(tool.input ?? {}).filter(([key]) => key !== "path" && key !== "filePath" && key !== "oldString").map(([, value]) => typeof value === "string" ? value : "").join("");
+  return estimateTokens(text.length);
+}
+function targetOf(tool) {
+  const path = pathOf(tool);
+  if (path)
+    return path;
+  if (!tool.input || tool.name === "execute")
+    return "";
+  const target = ["description", "command", "pattern", "query", "url", "id"].map((key) => tool.input[key]).find((value) => typeof value === "string") ?? "";
+  return target.replace(/\s+/g, " ").trim();
+}
+function agentState(agent, isRunning, hasRunningAgents, lastPromptMs) {
+  if (isRunning)
+    return "running";
+  if (hasRunningAgents)
+    return "waiting";
+  const hasFailed = agent.outcome === "failed" || agent.outcome === "interrupted";
+  return hasFailed && (agent.time.idle ?? agent.time.updated) >= lastPromptMs ? "failed" : null;
+}
+
+// src/format.ts
+function formatNumber(value) {
+  return group(String(value));
+}
+function group(digits) {
+  const [whole, fraction] = digits.split(".");
+  return whole.replace(/\B(?=(\d{3})+$)/g, ",") + (fraction ? `.${fraction}` : "");
+}
+function formatTokens(value) {
+  if (value < 1000)
+    return `${value}`;
+  const thousands = Math.round(value / 1000);
+  if (thousands < 1000)
+    return `${thousands}K`;
+  const tenths = Math.round(value / 1e5);
+  return tenths < 1000 ? `${(tenths / 10).toFixed(1)}M` : `${Math.round(value / 1e6)}M`;
+}
+function formatDollars(value) {
+  return `$${formatCents(value)}`;
+}
+function formatAmount({ value, unit }) {
+  if (!/^[A-Z]{3}$/.test(unit))
+    return `${formatNumber(Math.round(value * 100) / 100)} ${unit}`;
+  const symbol = { USD: "$", EUR: "€", GBP: "£", CNY: "¥" }[unit] ?? `${unit} `;
+  return `${value < 0 ? "-" : ""}${symbol}${formatCents(Math.abs(value))}`;
+}
+function formatCents(value) {
+  return group(value.toFixed(2));
+}
+function errorText({ name, error }) {
+  const isClaude = name === "Claude";
+  const service = isClaude ? "Anthropic" : name;
+  switch (error) {
+    case "no_credentials":
+      return isClaude ? "Not signed in: claude auth login" : "Not signed in: use /connect";
+    case "expired":
+      return isClaude ? "Login expired: run claude once" : `${name} refused the login`;
+    case "rate_limited":
+      return "Rate limited, retrying later";
+    case "network":
+      return `Can't reach ${service}`;
+    case "format":
+      return `Unknown response from ${service}`;
+    case "no_server":
+      return "Add the plugin to opencode.jsonc";
+    case null:
+      return "";
+    default:
+      return `HTTP ${error.slice("http_".length)} from ${service}`;
+  }
+}
+function formatResetCountdown(resetsAt, nowMs) {
+  const deltaMs = resetsAt === null ? NaN : new Date(resetsAt).getTime() - nowMs;
+  if (!Number.isFinite(deltaMs))
+    return "--";
+  if (deltaMs <= 0)
+    return "now";
+  return formatSpan(deltaMs);
+}
+function formatSpan(ms) {
+  const minutes = Math.max(1, Math.floor(ms / 60000));
+  const hours = Math.floor(minutes / 60);
+  const [big, small] = hours >= 24 ? [`${Math.floor(hours / 24)}d`, hours % 24 && `${hours % 24}h`] : [hours && `${hours}h`, minutes % 60 && `${minutes % 60}m`];
+  return [big, small].filter(Boolean).join(" ");
+}
+function formatElapsed(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60)
+    return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60)
+    return `${minutes}m ${pad(seconds % 60)}s`;
+  return `${Math.floor(minutes / 60)}h ${pad(minutes % 60)}m`;
+}
+function pad(value) {
+  return String(value).padStart(2, "0");
+}
+var WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+function formatResetDay(resetsAt) {
+  const time = new Date(resetsAt);
+  if (Number.isNaN(time.getTime()))
+    return "--";
+  return `${WEEKDAYS[time.getDay()]} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
+}
+
+// src/session.ts
+function sumTokens(sessions) {
+  const totals = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
+  for (const { tokens } of sessions) {
+    totals.input += tokens.input;
+    totals.output += tokens.output + tokens.reasoning;
+    totals.cacheWrite += tokens.cache.write;
+    totals.cacheRead += tokens.cache.read;
+  }
+  return totals;
+}
+function newTokens(totals) {
+  return totals.input + totals.output + totals.cacheWrite;
+}
+function costOf(sessions, prices) {
+  let dollars = 0;
+  let known = 0;
+  let unknown = 0;
+  let estimated = false;
+  for (const session of sessions) {
+    if (session.cost > 0) {
+      dollars += session.cost;
+      known++;
+      continue;
+    }
+    const used = sumTokens([session]);
+    if (used.input + used.output + used.cacheWrite + used.cacheRead === 0)
+      continue;
+    const price = prices.get(session.modelID) ?? prices.get(priceKey(session.modelName));
+    if (!price) {
+      unknown++;
+      continue;
+    }
+    known++;
+    estimated = true;
+    dollars += used.input * price.input + used.output * price.output + used.cacheWrite * price.cacheWrite + used.cacheRead * price.cacheRead;
+  }
+  return unknown > 0 && known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
+}
+function priceKey(modelName) {
+  const name = modelName.toLowerCase().replace(/^claude\s+/, "");
+  return `claude-${name.replace(/[\s.]+/g, "-")}`;
+}
+
+// src/gui/model.ts
+var MAX_TOOLS = 3;
+var SPEED_SLOTS = 18;
+var PATH_CHARS = 30;
+var RECENT_MS = 10 * 60000;
+function effortOf(model) {
+  return model?.variant && model.variant !== "default" ? model.variant : null;
+}
+function sessionCard(store, modelName) {
+  const root = store.routed();
+  const session = root ? store.session(root) : undefined;
+  if (!root || !session)
+    return null;
+  const name = (id) => {
+    const model = store.model(id);
+    return model ? modelName(model) : "";
+  };
+  const usage = [session, ...store.descendants(root)].map((item) => ({
+    modelID: store.model(item.id)?.id ?? "",
+    modelName: name(item.id),
+    tokens: item.tokens,
+    cost: item.cost
+  }));
+  const totals = sumTokens(usage);
+  const cost = costOf(usage, store.prices());
+  const replies = store.replies(root);
+  return {
+    model: name(root) || null,
+    effort: effortOf(store.model(root)),
+    tokens: [
+      { label: "Input", value: formatTokens(totals.input) },
+      { label: "Output", value: formatTokens(totals.output) },
+      { label: "Cache write", value: formatTokens(totals.cacheWrite) }
+    ],
+    total: formatTokens(newTokens(totals)),
+    cacheRead: formatTokens(totals.cacheRead),
+    cost: cost && {
+      label: cost.estimated ? "List price" : "Cost",
+      value: `${cost.estimated ? "≈ " : ""}${formatDollars(cost.dollars)}`
+    },
+    replies: replies.length > 1 ? replies : []
+  };
+}
+function activityLines(store, now) {
+  const root = store.routed();
+  if (!root || !store.session(root))
+    return [];
+  return [...sessionLines(store, root, now), ...agentLines(store, root, now)];
+}
+function sessionLines(store, root, now) {
+  const activity = store.tracker.get(root);
+  const lines = [];
+  if (store.isRunning(root)) {
+    const tools = activity?.tools.filter((tool) => tool.name !== "subagent") ?? [];
+    const speed = (chars) => ({
+      values: activity ? speedOf(activity, SPEED_SLOTS, now) : [],
+      tokens: `~${formatTokens(estimateTokens(chars))} tok`
+    });
+    for (const tool of tools.slice(0, MAX_TOOLS)) {
+      lines.push({
+        kind: "tool",
+        tone: "running",
+        text: toolText(store, root, tool),
+        right: formatElapsed(now - tool.sinceMs),
+        ...!tool.input && tool.chars > 0 ? { speed: speed(tool.chars) } : {}
+      });
+    }
+    if (tools.length > MAX_TOOLS) {
+      lines.push({ kind: "more", tone: "muted", text: `+${tools.length - MAX_TOOLS} more`, right: "" });
+    }
+    if (activity?.stream) {
+      const { kind, chars, sinceMs } = activity.stream;
+      lines.push({
+        kind,
+        tone: "running",
+        text: kind === "reply" ? "Writing the reply" : "Thinking",
+        right: formatElapsed(now - sinceMs),
+        ...chars > 0 ? { speed: speed(chars) } : {}
+      });
+    } else if (tools.length === 0) {
+      const since = activity?.lastEventMs ?? store.session(root)?.time.busy ?? now;
+      lines.push({ kind: "working", tone: "running", text: "Working", right: formatElapsed(now - since) });
+    }
+  }
+  for (const file of activity?.files ?? []) {
+    if (file.atMs < store.lastPromptMs(root))
+      continue;
+    lines.push({
+      kind: "file",
+      tone: file.failed ? "danger" : "success",
+      text: fileName(store, root, file.path),
+      right: `~${formatTokens(file.tokens)} tok`
+    });
+  }
+  return lines;
+}
+function agentLines(store, root, now) {
+  const shown = store.descendants(root).flatMap((agent) => {
+    const hasRunningAgents = store.descendants(agent.id).some((item) => store.isRunning(item.id));
+    const state = agentState(agent, store.isRunning(agent.id), hasRunningAgents, store.lastPromptMs(root));
+    return state ? [{ agent, state }] : [];
+  });
+  const ordered = [
+    ...shown.filter(({ state }) => state !== "failed"),
+    ...shown.filter(({ state }) => state === "failed").reverse()
+  ];
+  return ordered.map(({ agent, state }) => agentLine(store, agent, state, now));
+}
+function agentLine(store, agent, state, now) {
+  const failed = state === "failed";
+  const { busy, idle, created, updated } = agent.time;
+  const tokens = newTokens(sumTokens([agent]));
+  const step = failed ? agent.outcome : state === "waiting" ? state : currentStep(store, agent.id);
+  return {
+    kind: "agent",
+    agentID: agent.id,
+    tone: failed ? "danger" : "running",
+    text: agent.title ?? "Subagent",
+    right: formatElapsed((failed ? idle ?? updated : now) - (busy ?? created)),
+    detail: { text: [agent.agent, step].filter(Boolean).join(" · "), right: `${formatTokens(tokens)} tok` }
+  };
+}
+function currentStep(store, id) {
+  const activity = store.tracker.get(id);
+  const tool = activity?.tools.at(-1);
+  return tool ? toolText(store, id, tool) : activity?.stream?.kind ?? "working";
+}
+function toolText(store, id, tool) {
+  const path = pathOf(tool);
+  const target = path ? fileName(store, id, path) : targetOf(tool);
+  return `${tool.name} ${target}`.trim();
+}
+function fileName(store, id, path) {
+  const letters = [...relative(store, id, path)];
+  return letters.length <= PATH_CHARS ? letters.join("") : `…${letters.slice(1 - PATH_CHARS).join("")}`;
+}
+function relative(store, id, path) {
+  const directory = store.session(id)?.location.directory;
+  return directory && path.startsWith(`${directory}/`) ? path.slice(directory.length + 1) : path;
+}
+function planCard(state, now) {
+  const [first, ...others] = state.rows.filter((row) => row.percent !== null);
+  const shared = first?.resetsAt && others.every((row) => row.resetsAt === first.resetsAt) ? first.resetsAt : null;
+  const recent = state.fetchedAtMs !== null && now - state.fetchedAtMs < RECENT_MS;
+  const reason = state.error === "rate_limited" && recent ? null : state.error;
+  return {
+    title: state.name === "Claude" ? "Claude plan" : state.name,
+    plan: state.plan,
+    isClaude: state.name === "Claude",
+    rows: state.rows.map((row) => ({
+      label: row.label,
+      value: row.percent === null ? row.amount ? formatAmount(row.amount) : "" : `${Math.round(row.percent)}%`,
+      percent: row.percent,
+      severity: row.severity,
+      reset: shared || !row.resetsAt ? null : `Resets in ${formatResetCountdown(row.resetsAt, now)}`
+    })),
+    reset: shared ? { left: `Resets in ${formatResetCountdown(shared, now)}`, right: formatResetDay(shared) } : null,
+    error: reason ? errorText({ name: state.name, error: reason }) : null,
+    loading: !state.error && state.rows.length === 0
+  };
+}
+function clockKey(state, now) {
+  if (!state)
+    return "";
+  const card = planCard(state, now);
+  return [card.error, card.reset?.left, ...card.rows.map((row) => row.reset)].join("|");
+}
+
+// src/gui/store.ts
+var STARTUP_MAX_AGE_MS = 5 * 60000;
+var REPLY_MIN_AGE_MS = 15000;
+var PATIENCE = 3;
+var RETRY_S = 5;
+var PAGE = 100;
+var MAX_REPLIES = 34;
+var EMPTY = { name: "Limits", rows: [], plan: null, fetchedAtMs: null, error: null };
+function createStore(host) {
+  const sessions = new Map;
+  const running = new Set;
+  const turns = new Map;
+  const answered = new Map;
+  const prompts = new Map;
+  const replies = new Map;
+  const limits = new Map;
+  let prices = new Map;
+  let askedPrices = false;
+  let failures = 0;
+  let routed;
+  let server;
+  let shownProvider;
+  const tracker = createActivityTracker();
+  const endsReply = createReplyWatcher((id) => sessions.get(id), (id) => prompts.get(id)?.id);
+  const directoryOf = (id) => id ? sessions.get(id)?.location.directory : undefined;
+  const modelOf = (id) => sessions.get(id)?.model ?? answered.get(id);
+  function providerOf(id) {
+    const providerID = modelOf(id)?.providerID;
+    return providerID === undefined ? undefined : host.integrationOf(providerID);
+  }
+  function inFamily(id) {
+    const seen = new Set;
+    while (id !== undefined && !seen.has(id)) {
+      if (id === routed)
+        return true;
+      seen.add(id);
+      id = sessions.get(id)?.parentID;
+    }
+    return false;
+  }
+  async function loadSession(id) {
+    const answer = await host.api.get(`/api/session/${id}`);
+    if (answer?.data)
+      sessions.set(id, answer.data);
+    await loadModel(id);
+    return sessions.get(id);
+  }
+  async function loadModel(id) {
+    if (!sessions.has(id) || modelOf(id))
+      return;
+    const answer = await host.api.get(`/api/session/${id}/message?type=assistant&order=desc&limit=1`);
+    const model = answer?.data[0]?.model;
+    if (model)
+      answered.set(id, model);
+  }
+  async function loadDescendants(id) {
+    const children = [];
+    let path = `/api/session?parentID=${id}&order=asc&limit=${PAGE}`;
+    while (path) {
+      const page = await host.api.get(path);
+      children.push(...page?.data ?? []);
+      const next = page?.data.length === PAGE ? page.cursor?.next : undefined;
+      path = next ? `/api/session?limit=${PAGE}&cursor=${encodeURIComponent(next)}` : "";
+    }
+    for (const child of children)
+      sessions.set(child.id, child);
+    await Promise.all(children.flatMap((child) => [loadModel(child.id), loadDescendants(child.id)]));
+  }
+  async function loadRunning() {
+    const before = new Map(turns);
+    const answer = await host.api.get("/api/session/active");
+    if (!answer?.data)
+      return;
+    for (const id of sessions.keys()) {
+      if (turns.get(id) !== before.get(id))
+        continue;
+      if (id in answer.data)
+        running.add(id);
+      else
+        running.delete(id);
+    }
+  }
+  async function loadPrompt(id) {
+    const answer = await host.api.get(`/api/session/${id}/message?type=user&order=desc&limit=1`);
+    const message = answer?.data[0];
+    if (message)
+      prompts.set(id, { id: message.id, createdMs: message.time.created });
+  }
+  async function loadReplies(id) {
+    const answer = await host.api.get(`/api/session/${id}/message?type=assistant&order=desc&limit=${MAX_REPLIES}`);
+    if (!answer)
+      return;
+    const latest = answer.data[0]?.model;
+    if (latest)
+      answered.set(id, latest);
+    const written = answer.data.flatMap((message) => message.tokens ? [message.tokens.output + message.tokens.reasoning] : []);
+    replies.set(id, written.reverse());
+  }
+  async function refreshLimits(id, maxAgeMs, directory) {
+    const output = await host.api.rpc("limits", { id, maxAgeMs }, directory);
+    if (output && output.state !== undefined) {
+      failures = 0;
+      limits.set(id, output.state);
+    } else {
+      if (++failures < PATIENCE)
+        return host.later(RETRY_S, () => void refreshLimits(id, maxAgeMs, directory));
+      limits.set(id, { ...limits.get(id) ?? EMPTY, error: "no_server" });
+    }
+    host.changed();
+  }
+  async function loadPrices(directory) {
+    if (askedPrices)
+      return;
+    askedPrices = true;
+    const output = await host.api.rpc("prices", {}, directory);
+    if (!output?.prices) {
+      askedPrices = false;
+      return;
+    }
+    prices = new Map(Object.entries(output.prices));
+    host.changed();
+  }
+  function followProvider() {
+    const next = routed ? providerOf(routed) : undefined;
+    if (next === shownProvider)
+      return;
+    shownProvider = next;
+    if (next)
+      refreshLimits(next, STARTUP_MAX_AGE_MS, directoryOf(routed));
+  }
+  async function open(id, serverKey) {
+    if (serverKey !== server) {
+      for (const map of [sessions, answered, prompts, replies, limits, turns, running])
+        map.clear();
+      askedPrices = false;
+      server = serverKey;
+    }
+    routed = id;
+    shownProvider = undefined;
+    host.changed();
+    if (!id)
+      return;
+    await loadSession(id);
+    if (routed !== id)
+      return;
+    host.changed();
+    followProvider();
+    loadPrices(directoryOf(id));
+    await Promise.all([loadDescendants(id), loadPrompt(id), loadReplies(id)]);
+    followProvider();
+    await loadRunning();
+    host.changed();
+  }
+  async function settle(event, id) {
+    const session = await loadSession(id);
+    if (!session)
+      return;
+    if (!session.parentID) {
+      await loadPrompt(id);
+      const provider = providerOf(id);
+      if (endsReply(event) && provider)
+        refreshLimits(provider, REPLY_MIN_AGE_MS, directoryOf(id));
+      if (id === routed)
+        await loadReplies(id);
+    }
+    if (inFamily(id))
+      host.changed();
+  }
+  function handle(type, data) {
+    const event = { type, data };
+    tracker.handle(event, host.now());
+    const details = data;
+    const id = details.sessionID;
+    if (!id)
+      return;
+    const session = sessions.get(id);
+    switch (type) {
+      case "session.created":
+        if (inFamily(details.parentID))
+          loadSession(id).then(() => host.changed());
+        return;
+      case "session.execution.started":
+        turns.set(id, (turns.get(id) ?? 0) + 1);
+        running.add(id);
+        if (session) {
+          session.time.busy = host.now();
+          delete session.outcome;
+        }
+        break;
+      case "session.execution.succeeded":
+      case "session.execution.failed":
+      case "session.execution.interrupted":
+        turns.set(id, (turns.get(id) ?? 0) + 1);
+        running.delete(id);
+        if (session) {
+          session.time.idle = host.now();
+          session.outcome = type.slice("session.execution.".length);
+        }
+        settle(event, id);
+        break;
+      case "session.usage.updated":
+        if (session && details.tokens) {
+          session.tokens = details.tokens;
+          session.cost = details.cost ?? session.cost;
+        }
+        break;
+      case "session.renamed":
+        if (session && details.title)
+          session.title = details.title;
+        break;
+      case "session.step.started":
+        if (details.model)
+          answered.set(id, details.model);
+        followProvider();
+        break;
+      case "session.model.selected":
+      case "session.agent.selected":
+        if (session && details.model)
+          session.model = details.model;
+        if (session && details.agent)
+          session.agent = details.agent;
+        followProvider();
+        break;
+      case "session.inbox.delivered":
+        if (id === routed || session && !session.parentID)
+          loadPrompt(id).then(() => host.changed());
+        return;
+      case "session.step.ended":
+        if (id === routed)
+          loadReplies(id).then(() => host.changed());
+        return;
+      case "session.deleted":
+        sessions.delete(id);
+        running.delete(id);
+        break;
+      case "session.text.delta":
+      case "session.reasoning.delta":
+      case "session.tool.input.delta":
+        return;
+    }
+    if (inFamily(id))
+      host.changed();
+  }
+  function descendants(rootID) {
+    const below = (parentID, seen) => [...sessions.values()].filter((session) => session.parentID === parentID && !seen.has(session.id)).flatMap((session) => [session, ...below(session.id, seen.add(session.id))]);
+    return below(rootID, new Set([rootID])).sort((left, right) => left.time.created - right.time.created);
+  }
+  return {
+    open,
+    handle,
+    followProvider,
+    tracker,
+    descendants,
+    routed: () => routed,
+    session: (id) => sessions.get(id),
+    model: modelOf,
+    isRunning: (id) => running.has(id),
+    busy: () => routed !== undefined && [routed, ...descendants(routed).map((item) => item.id)].some((id) => running.has(id)),
+    lastPromptMs: (id) => prompts.get(id)?.createdMs ?? Infinity,
+    replies: (id) => replies.get(id) ?? [],
+    prices: () => prices,
+    limits: () => {
+      const provider = routed ? providerOf(routed) : undefined;
+      return provider ? limits.get(provider) ?? null : null;
+    }
+  };
+}
+
+// src/graphics.ts
+var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+function effortDots(effort) {
+  const level = EFFORTS.indexOf(effort) + 1;
+  return level === 0 ? null : "●".repeat(level) + "○".repeat(EFFORTS.length - level);
+}
+
+// src/plasma.ts
+var DARK = [20, 20, 19];
+var LIGHT = [250, 249, 245];
+var GRAY = [176, 174, 165];
+var ORANGE = [217, 119, 87];
+var BLUE = [106, 155, 204];
+var GREEN = [120, 140, 93];
+function planStyle(plan, mode) {
+  const shine = mode === "dark" ? LIGHT : DARK;
+  switch (plan) {
+    case "Pro":
+      return { symbol: "◇", palette: [BLUE, BLUE, shine] };
+    case "Team":
+      return { symbol: "◇", palette: [GREEN, BLUE, shine] };
+    case "Max":
+      return { symbol: "◆", palette: [ORANGE, ORANGE, shine] };
+    case "Ultra":
+    case "Enterprise":
+      return { symbol: "✦", palette: [GREEN, BLUE, ORANGE, shine, ORANGE] };
+    default:
+      return { symbol: "○", palette: [GRAY] };
+  }
+}
+
+// src/gui/view.ts
+var COLUMN_WIDTH = 280;
+var CARD = { fill: "bg-base", border: "border-weak", radius: 10, pad: 12, gap: 8 };
+var LABEL = { size: 12, color: "text-weak", noWrap: true };
+var VALUE = { size: 12, color: "text-base", tabular: true, noWrap: true };
+var HINT = { size: 11, color: "text-weaker", tabular: true, noWrap: true };
+var ASIDE = { ...VALUE, color: "text-weaker" };
+var FILL = { grow: 1, shrink: true, minW: 0, truncate: true };
+var SEVERITY = {
+  normal: { tone: "success", color: "text-strong" },
+  warning: { tone: "warning", color: "status-warning" },
+  critical: { tone: "danger", color: "status-danger" }
+};
+function createView(ui) {
+  const row = (children, props = {}) => ui.row({ w: "full", gap: 8, align: "center", ...props }, children);
+  const pair = (left, right, leftStyle = LABEL, rightStyle = VALUE) => row([ui.text(left, { ...leftStyle, ...FILL }), ui.text(right, rightStyle)]);
+  const card = (title, children, extra) => ui.col({ key: title, w: "full", ...CARD }, [
+    row([ui.text(title, { size: 12, weight: "medium", color: "text-strong", ...FILL }), ...extra ? [extra] : []], {
+      h: 18
+    }),
+    ...children
+  ]);
+  function effort(level) {
+    const dots = effortDots(level);
+    return [
+      ...dots ? [
+        ui.row({ gap: 2, align: "center", label: `Effort: ${level}` }, [...dots].map((dot, index) => ui.col({ key: `dot-${index}`, w: 5, h: 5, radius: 3, fill: dot === "●" ? "accent" : "surface-4" })))
+      ] : [],
+      ui.text(level, LABEL)
+    ];
+  }
+  function sessionCard(data) {
+    return card("Session", [
+      ...data.model ? [
+        row([
+          ui.text(data.model, { size: 13, weight: "medium", color: "text-strong", ...FILL }),
+          ...data.effort ? effort(data.effort) : []
+        ])
+      ] : [],
+      ui.col({ w: "full", gap: 4 }, data.tokens.map((line) => pair(line.label, line.value))),
+      ui.divider(),
+      ui.col({ w: "full", gap: 4 }, [
+        pair("Total", data.total, { ...LABEL, color: "text-strong" }, { ...VALUE, weight: "semibold", color: "text-strong" }),
+        pair("Cache read", data.cacheRead, { ...LABEL, color: "text-weaker" }, { ...VALUE, color: "text-weak" }),
+        ...data.cost ? [pair(data.cost.label, data.cost.value)] : []
+      ]),
+      ...data.replies.length ? [
+        ui.col({ w: "full", gap: 2 }, [
+          ui.chart({
+            kind: "sparkline",
+            w: "full",
+            h: 24,
+            height: 24,
+            series: [{ values: data.replies, color: "accent" }]
+          }),
+          ui.text("Output per reply", HINT)
+        ])
+      ] : []
+    ]);
+  }
+  function mark(line) {
+    const icon = line.tone === "success" ? ui.icon("check", { size: 14, color: "status-success" }) : line.tone === "danger" ? ui.icon("circle-x", { size: 14, color: "status-danger" }) : line.tone === "running" ? ui.loader({ size: 12 }) : null;
+    return ui.col({ w: 14, h: 16, center: true }, icon ? [icon] : []);
+  }
+  function activityLine(line, index, open) {
+    const head = row([mark(line), ui.text(line.text, { ...VALUE, ...FILL }), ui.text(line.right, ASIDE)], { gap: 6 });
+    const below = [];
+    if (line.detail) {
+      below.push(row([ui.text(line.detail.text, { ...HINT, ...FILL }), ui.text(line.detail.right, HINT)], { pl: 20, gap: 6 }));
+    }
+    if (line.speed) {
+      below.push(row([
+        ui.chart({
+          kind: "sparkline",
+          grow: 1,
+          h: 16,
+          height: 16,
+          series: [{ values: line.speed.values, color: "accent" }]
+        }),
+        ui.text(line.speed.tokens, HINT)
+      ], { pl: 20, gap: 6 }));
+    }
+    const agentID = line.agentID;
+    return ui.col({
+      key: agentID ? `agent-${agentID}` : `line-${index}`,
+      w: "full",
+      gap: 2,
+      mx: -4,
+      px: 4,
+      py: 2,
+      radius: 6,
+      ...agentID ? {
+        hover: "surface-hover",
+        press: "surface-press",
+        focusable: true,
+        cursor: "pointer",
+        role: "button",
+        label: `Open ${line.text}`,
+        onPress: () => open(agentID)
+      } : {}
+    }, [head, ...below]);
+  }
+  function planCard(data) {
+    const style = data.plan && data.isClaude ? planStyle(data.plan, "dark") : null;
+    const badge = data.plan ? ui.badge({ text: style ? `${style.symbol} ${data.plan}` : data.plan, variant: "accent" }) : undefined;
+    return card(data.title, [
+      ...data.rows.map((item) => ui.col({ key: item.label, w: "full", gap: 4 }, [
+        pair(item.label, item.value, LABEL, { ...VALUE, weight: "semibold", color: SEVERITY[item.severity].color }),
+        ...item.percent === null ? [] : [
+          ui.progressBar({
+            w: "full",
+            value: item.percent,
+            max: 100,
+            height: 6,
+            tone: SEVERITY[item.severity].tone,
+            label: item.label
+          })
+        ],
+        ...item.reset ? [ui.text(item.reset, HINT)] : []
+      ])),
+      ...data.reset ? [pair(data.reset.left, data.reset.right, HINT, HINT)] : [],
+      ...data.error ? [ui.text(data.error, { size: 12, color: "status-warning", wrap: true })] : [],
+      ...data.loading ? [row([ui.loader({ size: 12 }), ui.text("Loading…", LABEL)], { gap: 6 })] : []
+    ], badge);
+  }
+  return function column(cards, open) {
+    const content = [
+      ...cards.session ? [sessionCard(cards.session)] : [],
+      ...cards.activity.length ? [
+        card("Activity", [
+          ui.col({ w: "full", gap: 2 }, cards.activity.map((line, index) => activityLine(line, index, open)))
+        ])
+      ] : [],
+      ...cards.plan ? [planCard(cards.plan)] : []
+    ];
+    return ui.col({ w: COLUMN_WIDTH, h: "full", pr: 7, pb: 7 }, [
+      ui.col({ w: "full", h: "full", gap: 8, scrollY: true }, content)
+    ]);
+  };
+}
+
+// src/gui/init.ts
+var TICK_S = 1;
+var MIN_WINDOW = 960;
+var plugin = require("@opencode/plugin");
+var ui = require("@opencode/ui");
+module.exports = plugin.defineWindow((ctx) => {
+  const app = ctx.GetService("App");
+  const server = ctx.GetService("Server");
+  const models = ctx.GetService("Models");
+  const layout = ctx.GetService("Layout");
+  const tabs = ctx.GetService("Tabs");
+  const hidden = ctx.GetService("Store").Value("column-hidden", false);
+  const changed = ctx.CreateSignal();
+  const column = createView(ui);
+  let roomy = true;
+  const store = createStore({
+    api: {
+      async get(path) {
+        const response = await server.RequestAsync("GET", path);
+        return response.ok ? response.json ?? null : null;
+      },
+      async rpc(method, input, directory) {
+        const response = await server.RpcAsync(RPC_ID, method, input, directory ? { directory } : {});
+        return response.ok ? response.json?.output ?? null : null;
+      }
+    },
+    integrationOf: (providerID) => models.List().find((model) => model.providerId === providerID)?.integration || providerID,
+    changed: () => changed.Fire(),
+    later: (seconds, run) => void task.delay(seconds, run),
+    now: () => Date.now()
+  });
+  const modelName = (ref) => models.Get(ref.providerID, ref.id)?.modelName ?? ref.id;
+  function sessionOnScreen() {
+    const route = app.Route();
+    return route.kind === "session" && route.sessionId ? { id: route.sessionId, server: route.server } : null;
+  }
+  function follow() {
+    const route = app.Route();
+    store.open(sessionOnScreen()?.id, route.server ?? undefined);
+  }
+  server.OnEvent("session.").Connect((event) => store.handle(event.type, event.data));
+  server.Connected.Connect((up) => {
+    if (up)
+      follow();
+  });
+  models.Changed.Connect(() => {
+    store.followProvider();
+    changed.Fire();
+  });
+  const button = ctx.AddTitlebarItem({
+    id: "toggle",
+    alwaysInTitlebar: true,
+    show: () => sessionOnScreen() && roomy ? {
+      label: "Limits",
+      title: "Show or hide the session's limits",
+      icon: hidden.Get() ? "layout-right" : "layout-right-partial",
+      pressed: !hidden.Get()
+    } : null,
+    run: () => toggle()
+  });
+  function toggle() {
+    hidden.Set(!hidden.Get());
+    changed.Fire();
+  }
+  hidden.Changed.Connect(() => {
+    button.Refresh();
+    changed.Fire();
+  });
+  app.RouteChanged.Connect(() => {
+    follow();
+    button.Refresh();
+  });
+  ctx.AddCommand({ id: "toggle", title: "Limits: show or hide the column", group: "Limits", run: toggle });
+  ctx.AddSlot({
+    id: "column",
+    at: "window.right",
+    render: (view, props) => {
+      const shown = sessionOnScreen();
+      const fits = !layout.Narrow() && (props.width ?? MIN_WINDOW) >= MIN_WINDOW;
+      if (fits !== roomy) {
+        roomy = fits;
+        task.defer(() => button.Refresh());
+      }
+      if (!shown || hidden.Get() || !fits)
+        return null;
+      return view.Memo("column", `${shown.id}:${changed.Version()}`, () => {
+        const now = Date.now();
+        const limits = store.limits();
+        return column({
+          session: sessionCard(store, modelName),
+          activity: activityLines(store, now),
+          plan: limits ? planCard(limits, now) : null
+        }, (sessionID) => tabs.Open({ sessionId: sessionID, ...shown.server ? { server: shown.server } : {} }));
+      });
+    }
+  });
+  let focused = true;
+  let drawnClock = "";
+  let timer;
+  function tick() {
+    timer = task.delay(TICK_S, tick);
+    if (!focused || hidden.Get() || !sessionOnScreen())
+      return;
+    const clock = clockKey(store.limits(), Date.now());
+    if (!store.busy() && clock === drawnClock)
+      return;
+    drawnClock = clock;
+    changed.Fire();
+  }
+  ctx.FocusChanged.Connect((now) => {
+    focused = now;
+    if (now)
+      changed.Fire();
+  });
+  ctx.Disposing.Connect(() => task.cancel(timer));
+  follow();
+  tick();
+});

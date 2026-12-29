@@ -1,9 +1,10 @@
 import { Rpc } from "@opencode/plugin/rpc";
-import type { QuotaState } from "./types.js";
+import type { Totals } from "./session.js";
+import { RPC_ID, type QuotaState } from "./types.js";
 
 /** What the sidebar asks the server. Keys never leave the server: only names, percentages and amounts do. */
 export const Quotas = Rpc.define({
-  id: "opencode-claudesub-quotas",
+  id: RPC_ID,
   methods: {
     limits: {
       input: {
@@ -19,6 +20,11 @@ export const Quotas = Rpc.define({
       },
       output: { type: "object", properties: { state: { type: ["object", "null"] } }, required: ["state"] },
     },
+    /** The list prices of ~/.claude/pricing.tsv, for windows that can't read files. */
+    prices: {
+      input: { type: "object", properties: {}, additionalProperties: false },
+      output: { type: "object", properties: { prices: { type: "object" } }, required: ["prices"] },
+    },
   },
   events: {},
 });
@@ -30,4 +36,9 @@ export interface LimitsInput {
 
 export interface LimitsOutput {
   state: QuotaState | null;
+}
+
+export interface PricesOutput {
+  /** Dollars per token, by model. */
+  prices: Record<string, Totals>;
 }

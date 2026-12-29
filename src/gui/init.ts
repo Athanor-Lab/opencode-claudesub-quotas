@@ -1,0 +1,149 @@
+/**
+ * The window half of the plugin in OpenCode Desktop: the Session, Activity and plan cards in
+ * a column at the right of the window. `bun run build:gui` bundles it into `gui/init.js`.
+ */
+import { RPC_ID } from "../types.js";
+import type { Task, Ui, WindowContext } from "./host.js";
+import { activityLines, clockKey, planCard, sessionCard } from "./model.js";
+import { createStore, type ModelRef } from "./store.js";
+import { createView } from "./view.js";
+
+const TICK_S = 1;
+/** Narrower windows keep their room for the conversation. */
+const MIN_WINDOW = 960;
+
+declare const module: { exports: unknown };
+declare const task: Task;
+
+const plugin = require("@opencode/plugin") as { defineWindow(setup: (ctx: WindowContext) => void): unknown };
+const ui = require("@opencode/ui") as Ui;
+
+module.exports = plugin.defineWindow((ctx) => {
+  const app = ctx.GetService("App");
+  const server = ctx.GetService("Server");
+  const models = ctx.GetService("Models");
+  const layout = ctx.GetService("Layout");
+  const tabs = ctx.GetService("Tabs");
+  const hidden = ctx.GetService("Store").Value("column-hidden", false);
+  const changed = ctx.CreateSignal();
+  const column = createView(ui);
+  /** Whether the window has room for the column, as last drawn. */
+  let roomy = true;
+
+  const store = createStore({
+    api: {
+      async get<T>(path: string) {
+        const response = await server.RequestAsync("GET", path);
+        return response.ok ? ((response.json ?? null) as T | null) : null;
+      },
+      async rpc<T>(method: "limits" | "prices", input: object, directory: string | undefined) {
+        const response = await server.RpcAsync(RPC_ID, method, input, directory ? { directory } : {});
+        return response.ok ? ((response.json as { output?: T } | undefined)?.output ?? null) : null;
+      },
+    },
+    integrationOf: (providerID) =>
+      models.List().find((model) => model.providerId === providerID)?.integration || providerID,
+    changed: () => changed.Fire(),
+    later: (seconds, run) => void task.delay(seconds, run),
+    now: () => Date.now(),
+  });
+
+  const modelName = (ref: ModelRef) => models.Get(ref.providerID, ref.id)?.modelName ?? ref.id;
+
+  function sessionOnScreen(): { id: string; server: string | undefined } | null {
+    const route = app.Route();
+    return route.kind === "session" && route.sessionId ? { id: route.sessionId, server: route.server } : null;
+  }
+
+  function follow(): void {
+    const route = app.Route();
+    void store.open(sessionOnScreen()?.id, route.server ?? undefined);
+  }
+
+  server.OnEvent("session.").Connect((event) => store.handle(event.type, event.data));
+  server.Connected.Connect((up) => {
+    if (up) follow();
+  });
+  models.Changed.Connect(() => {
+    store.followProvider();
+    changed.Fire();
+  });
+
+  const button = ctx.AddTitlebarItem({
+    id: "toggle",
+    alwaysInTitlebar: true,
+    // The app draws a pressed pill like any other, so the icon tells whether the column shows.
+    show: () =>
+      sessionOnScreen() && roomy
+        ? {
+            label: "Limits",
+            title: "Show or hide the session's limits",
+            icon: hidden.Get() ? "layout-right" : "layout-right-partial",
+            pressed: !hidden.Get(),
+          }
+        : null,
+    run: () => toggle(),
+  });
+  function toggle(): void {
+    hidden.Set(!hidden.Get());
+    changed.Fire();
+  }
+  // Also when another window hides or shows it.
+  hidden.Changed.Connect(() => {
+    button.Refresh();
+    changed.Fire();
+  });
+  app.RouteChanged.Connect(() => {
+    follow();
+    button.Refresh();
+  });
+  ctx.AddCommand({ id: "toggle", title: "Limits: show or hide the column", group: "Limits", run: toggle });
+
+  ctx.AddSlot({
+    id: "column",
+    at: "window.right",
+    render: (view, props) => {
+      const shown = sessionOnScreen();
+      const fits = !layout.Narrow() && (props.width ?? MIN_WINDOW) >= MIN_WINDOW;
+      if (fits !== roomy) {
+        roomy = fits;
+        task.defer(() => button.Refresh());
+      }
+      if (!shown || hidden.Get() || !fits) return null;
+      return view.Memo("column", `${shown.id}:${changed.Version()}`, () => {
+        const now = Date.now();
+        const limits = store.limits();
+        return column(
+          {
+            session: sessionCard(store, modelName),
+            activity: activityLines(store, now),
+            plan: limits ? planCard(limits, now) : null,
+          },
+          (sessionID) => tabs.Open({ sessionId: sessionID, ...(shown.server ? { server: shown.server } : {}) }),
+        );
+      });
+    },
+  });
+
+  // Elapsed times move while something runs, and reset countdowns now and then. Idle or in
+  // the background, nothing redraws.
+  let focused = true;
+  let drawnClock = "";
+  let timer: unknown;
+  function tick(): void {
+    timer = task.delay(TICK_S, tick);
+    if (!focused || hidden.Get() || !sessionOnScreen()) return;
+    const clock = clockKey(store.limits(), Date.now());
+    if (!store.busy() && clock === drawnClock) return;
+    drawnClock = clock;
+    changed.Fire();
+  }
+  ctx.FocusChanged.Connect((now) => {
+    focused = now;
+    if (now) changed.Fire();
+  });
+  ctx.Disposing.Connect(() => task.cancel(timer));
+
+  follow();
+  tick();
+});
