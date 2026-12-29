@@ -1,0 +1,71 @@
+/** @jsxImportSource @opentui/solid */
+import { afterEach, expect, test } from "bun:test";
+import { createRoot } from "solid-js";
+import { createContext, draw, FOOTER_WIDTH, type PretendedContext } from "./test-sidebar.js";
+import plugin from "./tui.js";
+import type { QuotaState } from "./types.js";
+
+const LIMITS: QuotaState = {
+  name: "Claude",
+  rows: [{ id: "week", label: "Weekly \u00b7 all models", percent: 77, resetsAt: null, severity: "warning" }],
+  plan: "Ultra",
+  fetchedAtMs: Date.now(),
+  error: null,
+};
+
+const stops: Array<() => void> = [];
+afterEach(() => stops.splice(0).forEach((stop) => stop()));
+
+/** Starts the plugin, with a session on screen unless it is left out. */
+async function start(pretended: PretendedContext, sessionID: string | null = "main") {
+  if (sessionID) {
+    pretended.addSession({ id: sessionID });
+    pretended.setRoute({ type: "session", sessionID });
+  }
+  createRoot((dispose) => {
+    const { setup } = plugin as unknown as { setup: (context: unknown) => () => void };
+    const stop = setup(pretended.context);
+    stops.push(() => (stop(), dispose()));
+  });
+  await Bun.sleep(5);
+}
+
+test("puts the plan at the bottom and the session above", async () => {
+  const pretended = createContext();
+  pretended.server.limits = () => LIMITS;
+  await start(pretended);
+  expect(pretended.server.asked).toEqual([{ id: "claude-agent", maxAgeMs: 300_000 }]);
+
+  const content = await draw(pretended, () => pretended.slots["sidebar.content"]!({ sessionID: "main" }));
+  expect(await content.title()).toBe("Session");
+  const footer = await draw(pretended, () => pretended.slots["sidebar.footer"]!({ sessionID: "main" }), FOOTER_WIDTH);
+  expect(await footer.title()).toBe("Claude plan");
+  expect(await footer.rows()).toHaveLength(4);
+});
+
+test("has no plan's card for a provider without limits", async () => {
+  const pretended = createContext();
+  await start(pretended);
+  const footer = await draw(pretended, () => pretended.slots["sidebar.footer"]!({ sessionID: "main" }), FOOTER_WIDTH);
+  expect(await footer.rows()).toEqual([]);
+});
+
+test("fetches once per prompt, when the reply ends", async () => {
+  const pretended = createContext();
+  await start(pretended);
+  pretended.setStore("messages", "main", [{ id: "prompt-1", type: "user", time: { created: 1 } }] as never);
+  pretended.server.asked.length = 0;
+  pretended.emit("session.tool.success", { sessionID: "main", id: "a" });
+  pretended.emit("session.execution.succeeded", { sessionID: "main" });
+  pretended.emit("session.execution.succeeded", { sessionID: "main" });
+  expect(pretended.server.asked).toEqual([{ id: "claude-agent", maxAgeMs: 15_000 }]);
+});
+
+test("/quota shows the limits in a notification", async () => {
+  const pretended = createContext();
+  pretended.server.limits = () => LIMITS;
+  await start(pretended);
+  pretended.run("quota");
+  expect(pretended.toasts[0]).toMatchObject({ title: "Claude plan", variant: "info" });
+  expect(pretended.toasts[0]!.message).toContain("77%");
+});

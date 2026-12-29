@@ -146,9 +146,11 @@ OpenCode doesn't have Claude's login, because Claude Code keeps it. So for Claud
 
 To add a provider, describe its request and its answer in `src/providers/plans.ts` or `keys.ts`. The tests check that every provider sends the credential only in a header and survives answers of any shape.
 
+The cards are drawn for real in the tests, with pretended sessions from `src/test-sidebar.tsx`. That needs the browser build of Solid, so run them with the script and not with `bun test`.
+
 ```sh
 bun install
-bun test
+bun run test
 bun run typecheck
 ```
 

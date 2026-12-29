@@ -19,7 +19,7 @@
   ],
   "scripts": {
     "dev": "bun run src/cli.ts",
-    "test": "bun test",
+    "test": "bun --conditions=browser test",
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
