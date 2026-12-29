@@ -1,0 +1,232 @@
+/** What the three cards say. No UI here, so it can be tested on its own. */
+import { estimateTokens, pathOf, speedOf, targetOf, type ToolCall } from "../activity.js";
+import {
+  errorText,
+  formatAmount,
+  formatDollars,
+  formatElapsed,
+  formatNumber,
+  formatResetCountdown,
+  formatResetDay,
+  truncateStart,
+} from "../format.js";
+import { costOf, newTokens, sumTokens } from "../session.js";
+import type { QuotaState, Severity } from "../types.js";
+import type { ModelRef, SessionInfo, Store } from "./store.js";
+
+const MAX_TOOLS = 3;
+const SPEED_SLOTS = 18;
+/** Longer paths lose their start, so the file name stays. */
+const PATH_CHARS = 30;
+const RECENT_MS = 10 * 60_000;
+
+export type ModelName = (ref: ModelRef) => string;
+
+export interface SessionCard {
+  model: string | null;
+  effort: string | null;
+  tokens: Array<{ label: string; value: string }>;
+  total: string;
+  cacheRead: string;
+  cost: { label: string; value: string } | null;
+  /** Output of each reply, when there are at least two. */
+  replies: number[];
+}
+
+export type Tone = "running" | "success" | "danger" | "muted";
+
+export interface Line {
+  kind: "tool" | "reply" | "reasoning" | "working" | "file" | "more" | "agent";
+  tone: Tone;
+  text: string;
+  right: string;
+  /** How fast the model writes, with the tokens written so far. */
+  speed?: { values: number[]; tokens: string };
+  /** The second row of a subagent. */
+  detail?: { text: string; right: string };
+  /** The subagent to open on click. */
+  agentID?: string;
+}
+
+export interface PlanCard {
+  title: string;
+  plan: string | null;
+  isClaude: boolean;
+  rows: Array<{ label: string; value: string; percent: number | null; severity: Severity; reset: string | null }>;
+  /** Limits that reset together share this line. */
+  reset: { left: string; right: string } | null;
+  error: string | null;
+  loading: boolean;
+}
+
+/** "default" is the model's own effort: there is nothing to say about it. */
+function effortOf(model: ModelRef | undefined): string | null {
+  return model?.variant && model.variant !== "default" ? model.variant : null;
+}
+
+export function sessionCard(store: Store, modelName: ModelName): SessionCard | null {
+  const root = store.routed();
+  const session = root ? store.session(root) : undefined;
+  if (!root || !session) return null;
+
+  const name = (id: string) => {
+    const model = store.model(id);
+    return model ? modelName(model) : "";
+  };
+  const usage = [session, ...store.descendants(root)].map((item) => ({
+    modelName: name(item.id),
+    tokens: item.tokens,
+    cost: item.cost,
+  }));
+  const totals = sumTokens(usage);
+  const cost = costOf(usage, store.prices());
+  const replies = store.replies(root);
+  return {
+    model: name(root) || null,
+    effort: effortOf(store.model(root)),
+    tokens: [
+      { label: "Input", value: formatNumber(totals.input) },
+      { label: "Output", value: formatNumber(totals.output) },
+      { label: "Cache write", value: formatNumber(totals.cacheWrite) },
+    ],
+    total: formatNumber(newTokens(totals)),
+    cacheRead: formatNumber(totals.cacheRead),
+    cost: cost && {
+      label: cost.estimated ? "List price" : "Cost",
+      value: `${cost.estimated ? "\u2248 " : ""}${formatDollars(cost.dollars)}`,
+    },
+    replies: replies.length > 1 ? replies : [],
+  };
+}
+
+export function activityLines(store: Store, now: number): Line[] {
+  const root = store.routed();
+  if (!root || !store.session(root)) return [];
+  return [...sessionLines(store, root, now), ...agentLines(store, root, now)];
+}
+
+function sessionLines(store: Store, root: string, now: number): Line[] {
+  const activity = store.tracker.get(root);
+  const lines: Line[] = [];
+
+  if (store.isRunning(root)) {
+    const tools = activity?.tools.filter((tool) => tool.name !== "subagent") ?? [];
+    const speed = (chars: number) => ({
+      values: activity ? speedOf(activity, SPEED_SLOTS, now) : [],
+      tokens: `~${formatNumber(estimateTokens(chars))} tok`,
+    });
+    for (const tool of tools.slice(0, MAX_TOOLS)) {
+      lines.push({
+        kind: "tool",
+        tone: "running",
+        text: toolText(store, root, tool),
+        right: formatElapsed(now - tool.sinceMs),
+        ...(!tool.input && tool.chars > 0 ? { speed: speed(tool.chars) } : {}),
+      });
+    }
+    if (tools.length > MAX_TOOLS) {
+      lines.push({ kind: "more", tone: "muted", text: `+${formatNumber(tools.length - MAX_TOOLS)} more`, right: "" });
+    }
+
+    if (activity?.stream) {
+      const { kind, chars, sinceMs } = activity.stream;
+      lines.push({
+        kind,
+        tone: "running",
+        text: kind === "reply" ? "Writing the reply" : "Thinking",
+        right: formatElapsed(now - sinceMs),
+        ...(chars > 0 ? { speed: speed(chars) } : {}),
+      });
+    } else if (tools.length === 0) {
+      const since = activity?.lastEventMs ?? store.session(root)?.time.busy ?? now;
+      lines.push({ kind: "working", tone: "running", text: "Working", right: formatElapsed(now - since) });
+    }
+  }
+
+  for (const file of activity?.files ?? []) {
+    if (file.atMs < store.lastPromptMs(root)) continue;
+    lines.push({
+      kind: "file",
+      tone: file.failed ? "danger" : "success",
+      text: truncateStart(relative(store, root, file.path), PATH_CHARS),
+      right: `~${formatNumber(file.tokens)} tok`,
+    });
+  }
+  return lines;
+}
+
+/** Running subagents first, then those that finished since the last prompt, newest first. */
+function agentLines(store: Store, root: string, now: number): Line[] {
+  const shown = store.descendants(root).filter((agent) => {
+    const { idle, updated } = agent.time;
+    return store.isRunning(agent.id) || (idle ?? updated) >= store.lastPromptMs(root);
+  });
+  const ordered = [
+    ...shown.filter((agent) => store.isRunning(agent.id)),
+    ...shown.filter((agent) => !store.isRunning(agent.id)).reverse(),
+  ];
+  return ordered.map((agent) => agentLine(store, agent, now));
+}
+
+function agentLine(store: Store, agent: SessionInfo, now: number): Line {
+  const running = store.isRunning(agent.id);
+  const { busy, idle, created, updated } = agent.time;
+  const failed = !running && (agent.outcome === "failed" || agent.outcome === "interrupted");
+  const tokens = newTokens(sumTokens([{ modelName: "", tokens: agent.tokens, cost: 0 }]));
+  const step = running ? currentStep(store, agent.id) : failed ? agent.outcome : "done";
+  return {
+    kind: "agent",
+    agentID: agent.id,
+    tone: running ? "running" : failed ? "danger" : "success",
+    text: agent.title ?? "Subagent",
+    right: formatElapsed((running ? now : (idle ?? updated)) - (busy ?? created)),
+    detail: { text: [agent.agent, step].filter(Boolean).join(" \u00b7 "), right: `${formatNumber(tokens)} tok` },
+  };
+}
+
+function currentStep(store: Store, id: string): string {
+  const activity = store.tracker.get(id);
+  const tool = activity?.tools.at(-1);
+  return tool ? toolText(store, id, tool) : (activity?.stream?.kind ?? "working");
+}
+
+function toolText(store: Store, id: string, tool: ToolCall): string {
+  const path = pathOf(tool);
+  const target = path ? truncateStart(relative(store, id, path), PATH_CHARS) : targetOf(tool);
+  return `${tool.name} ${target}`.trim();
+}
+
+function relative(store: Store, id: string, path: string): string {
+  const directory = store.session(id)?.location.directory;
+  return directory && path.startsWith(`${directory}/`) ? path.slice(directory.length + 1) : path;
+}
+
+export function planCard(state: QuotaState, now: number): PlanCard {
+  const [first, ...others] = state.rows.filter((row) => row.percent !== null);
+  const shared = first?.resetsAt && others.every((row) => row.resetsAt === first.resetsAt) ? first.resetsAt : null;
+  // Being rate limited doesn't matter while the numbers are recent.
+  const recent = state.fetchedAtMs !== null && now - state.fetchedAtMs < RECENT_MS;
+  const reason = state.error === "rate_limited" && recent ? null : state.error;
+  return {
+    title: state.name === "Claude" ? "Claude plan" : state.name,
+    plan: state.plan,
+    isClaude: state.name === "Claude",
+    rows: state.rows.map((row) => ({
+      label: row.label,
+      value: row.percent === null ? (row.amount ? formatAmount(row.amount) : "") : `${Math.round(row.percent)}%`,
+      percent: row.percent,
+      severity: row.severity,
+      reset: shared || !row.resetsAt ? null : `Resets in ${formatResetCountdown(row.resetsAt, now)}`,
+    })),
+    reset: shared ? { left: `Resets in ${formatResetCountdown(shared, now)}`, right: formatResetDay(shared) } : null,
+    error: reason ? errorText({ name: state.name, error: reason }) : null,
+    loading: !state.error && state.rows.length === 0,
+  };
+}
+
+/** Changes when something on screen changes only because time passed. */
+export function clockKey(state: QuotaState | null, now: number): string {
+  if (!state) return "";
+  const card = planCard(state, now);
+  return [card.error, card.reset?.left, ...card.rows.map((row) => row.reset)].join("|");
+}

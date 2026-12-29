@@ -1,0 +1,10 @@
+id = "claudesub-quotas"
+name = "AI plan limits"
+version = "0.3.0"
+contract = "1.22"
+description = "Plan limits, the session's tokens and what the agents are doing, at the right of the window"
+# Only to ask the server part for limits and prices.
+capabilities = ["server-rpc"]
+
+[[stores]]
+name = "column-hidden"

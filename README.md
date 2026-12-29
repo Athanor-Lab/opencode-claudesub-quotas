@@ -1,6 +1,6 @@
 # opencode-claudesub-quotas
 
-Shows what is left of your AI plan or credits, the session's token usage and what the agents are doing in the OpenCode sidebar. Requires OpenCode 2.5.1 or later. For OpenCode V1, use the [`v1` branch](https://github.com/Athanor-Lab/opencode-claudesub-quotas/tree/v1).
+Shows what is left of your AI plan or credits, the session's token usage and what the agents are doing in the OpenCode sidebar, and in a column of the [desktop app](#desktop-app). Requires OpenCode 2.5.1 or later. For OpenCode V1, use the [`v1` branch](https://github.com/Athanor-Lab/opencode-claudesub-quotas/tree/v1).
 
 ```text
 ╭─ Session ─────────────────────────╮
@@ -115,6 +115,22 @@ Both options are on by default. They go in `~/.config/opencode/cli.json`:
 - `animate` moves the colors of the plan's name.
 - `rounded` rounds the ends of the bars. Turn it off if your font has no Powerline glyphs.
 
+## Desktop app
+
+The same three cards show at the right of OpenCode Desktop while a session is on screen. List the plugin in `opencode.jsonc` as under [Install](#install): the app finds it there and asks to enable it the first time, and again after an update changes its files. It only asks to call the plugin's server part.
+
+The **Limits** button in the title bar, or *Limits: show or hide the column* in the command palette, hides and shows the column. Windows narrower than 960 points leave it out.
+
+It differs from the terminal in a few places:
+
+- The plan's name is a still badge.
+- Numbers use the separators of the app's language.
+- A click on a subagent opens it, and Esc goes back.
+- The server part reads `~/.claude/pricing.tsv`, so the file has to be on the machine where the server runs.
+- `animate`, `rounded` and the `/quota` commands are for the terminal only.
+
+It was tested with OpenCode Desktop 2.6.7.
+
 ## Commands
 
 | Command | What it does |
@@ -151,6 +167,8 @@ bun install
 bun test
 bun run typecheck
 ```
+
+The desktop app only reads the files in `gui/`, so `gui/init.js` is a committed bundle of `src/gui`. Run `bun run build:gui` after changing anything it uses; a test fails while it is out of date.
 
 ## License
 

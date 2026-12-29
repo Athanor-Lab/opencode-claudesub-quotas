@@ -10,16 +10,19 @@
   },
   "exports": {
     ".": "./index.ts",
-    "./tui": "./tui.ts"
+    "./tui": "./tui.ts",
+    "./gui-experimental": "./gui/plugin.toml"
   },
   "files": [
     "index.ts",
     "tui.ts",
-    "src"
+    "src",
+    "gui"
   ],
   "scripts": {
     "dev": "bun run src/cli.ts",
     "test": "bun test",
+    "build:gui": "bun run scripts/build-gui.ts",
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {

@@ -1,3 +1,6 @@
+/** The server part's RPC, also named by windows that can't load its definition. */
+export const RPC_ID = "opencode-claudesub-quotas";
+
 export type Severity = "normal" | "warning" | "critical";
 
 /** One limit or balance, ready to render. */
