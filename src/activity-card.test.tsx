@@ -156,7 +156,8 @@ describe("a subagent's last round", () => {
     await Bun.sleep(150);
     const texts = await rows();
     expect(texts[0]).toEndWith(" 0s");
-    expect(texts[1]).toMatch(/ 0 tok$/);
+    // Its first step tells the tokens when it ends.
+    expect(texts[1]!.trimEnd()).toBe("  general \u00b7 working");
   });
 
   test("asks for the messages it missed, and shows no number until it has them", async () => {

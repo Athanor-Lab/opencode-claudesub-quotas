@@ -129,7 +129,8 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
           icon: " ",
           tone: "label",
           text: [session.agent, running ? currentStep(id) : failed ? session.outcome : "done"].filter(Boolean).join(" \u00b7 "),
-          right: tokens === null ? "" : `${formatTokens(tokens)} tok`,
+          // A step tells its tokens when it ends, so at first they aren't known either.
+          right: tokens ? `${formatTokens(tokens)} tok` : "",
           rightTone: "label",
         },
       ];
