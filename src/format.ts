@@ -1,5 +1,8 @@
 import type { Amount, QuotaRow, QuotaState } from "./types.js";
 
+/** From when a card tells the age of its numbers. */
+const OLD_MS = 5 * 60_000;
+
 /** "1,234,567" or "1,234.5". By hand, because the desktop window has no `Intl`. */
 export function formatNumber(value: number): string {
   return group(String(value));
@@ -64,6 +67,20 @@ export function errorText({ name, error }: Pick<QuotaState, "name" | "error">): 
   }
 }
 
+/** The title of a plan's card, with the age of its numbers when they are old. */
+export function planTitle({ name, fetchedAtMs }: QuotaState, nowMs: number): { name: string; age: string } {
+  const ageMs = fetchedAtMs === null ? 0 : nowMs - fetchedAtMs;
+  return {
+    name: name === "Claude" ? "Claude plan" : name,
+    age: ageMs > OLD_MS ? ` \u00b7 ${formatSpan(ageMs)} ago` : "",
+  };
+}
+
+/** A limit for one model has no bar while that model isn't used. */
+export function isUnusedModel(row: QuotaRow): boolean {
+  return row.isSingleModel === true && row.percent === 0;
+}
+
 /** Clamps a value to 0-100. */
 export function clampPercent(value: number): number {
   return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
@@ -79,7 +96,7 @@ export function formatResetCountdown(resetsAt: string | null, nowMs: number): st
 }
 
 /** The two biggest units of a duration, rounded down, without the ones at zero. */
-export function formatSpan(ms: number): string {
+function formatSpan(ms: number): string {
   const minutes = Math.max(1, Math.floor(ms / 60_000));
   const hours = Math.floor(minutes / 60);
   const [big, small] =

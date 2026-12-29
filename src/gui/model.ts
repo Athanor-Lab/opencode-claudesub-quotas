@@ -3,13 +3,16 @@ import { agentState, estimateTokens, pathOf, speedOf, targetOf, type AgentState,
 import {
   errorText,
   formatAmount,
-  formatDollars,
   formatElapsed,
-  formatTokens,
+  formatPercent,
   formatResetCountdown,
   formatResetDay,
+  formatTokens,
+  isUnusedModel,
+  planTitle,
 } from "../format.js";
-import { costOf, newTokens, sumTokens } from "../session.js";
+import { costOf, costText, countOtherModels, newTokens, sumTokens } from "../session.js";
+import { lastRound } from "../round.js";
 import type { QuotaState, Severity } from "../types.js";
 import type { ModelRef, SessionInfo, Store } from "./store.js";
 
@@ -23,6 +26,8 @@ export type ModelName = (ref: ModelRef) => string;
 
 export interface SessionCard {
   model: string | null;
+  /** "+1" when the subagents used another model. */
+  otherModels: string | null;
   effort: string | null;
   tokens: Array<{ label: string; value: string }>;
   total: string;
@@ -30,6 +35,7 @@ export interface SessionCard {
   cost: { label: string; value: string } | null;
   /** Output of each reply, when there are at least two. */
   replies: number[];
+  longestReply: string;
 }
 
 export type Tone = "running" | "success" | "danger" | "muted";
@@ -49,6 +55,8 @@ export interface Line {
 
 export interface PlanCard {
   title: string;
+  /** How old the numbers are, or nothing while they are recent. */
+  age: string;
   plan: string | null;
   isClaude: boolean;
   rows: Array<{ label: string; value: string; percent: number | null; severity: Severity; reset: string | null }>;
@@ -79,10 +87,13 @@ export function sessionCard(store: Store, modelName: ModelName): SessionCard | n
     cost: item.cost,
   }));
   const totals = sumTokens(usage);
+  const subagents = store.descendants(root).map(({ id, tokens }) => ({ model: store.model(id), tokens }));
+  const others = countOtherModels(store.model(root), subagents);
   const cost = costOf(usage, store.prices());
   const replies = store.replies(root);
   return {
     model: name(root) || null,
+    otherModels: others > 0 ? `+${others}` : null,
     effort: effortOf(store.model(root)),
     tokens: [
       { label: "Input", value: formatTokens(totals.input) },
@@ -93,9 +104,10 @@ export function sessionCard(store: Store, modelName: ModelName): SessionCard | n
     cacheRead: formatTokens(totals.cacheRead),
     cost: cost && {
       label: cost.estimated ? "List price" : "Cost",
-      value: `${cost.estimated ? "\u2248 " : ""}${formatDollars(cost.dollars)}`,
+      value: costText(cost),
     },
     replies: replies.length > 1 ? replies : [],
+    longestReply: `max ${formatTokens(Math.max(0, ...replies))}`,
   };
 }
 
@@ -171,16 +183,20 @@ function agentLines(store: Store, root: string, now: number): Line[] {
 
 function agentLine(store: Store, agent: SessionInfo, state: AgentState, now: number): Line {
   const failed = state === "failed";
-  const { busy, idle, created, updated } = agent.time;
-  const tokens = newTokens(sumTokens([agent]));
+  const round = lastRound(agent.time, store.tracker.get(agent.id), failed ? null : now);
+  const used = store.roundTokens(agent.id);
+  const tokens = used && newTokens(sumTokens(used.map((tokens) => ({ tokens }))));
   const step = failed ? agent.outcome : state === "waiting" ? state : currentStep(store, agent.id);
   return {
     kind: "agent",
     agentID: agent.id,
     tone: failed ? "danger" : "running",
     text: agent.title ?? "Subagent",
-    right: formatElapsed((failed ? (idle ?? updated) : now) - (busy ?? created)),
-    detail: { text: [agent.agent, step].filter(Boolean).join(" \u00b7 "), right: `${formatTokens(tokens)} tok` },
+    right: formatElapsed(round.endMs - round.startMs),
+    detail: {
+      text: [agent.agent, step].filter(Boolean).join(" \u00b7 "),
+      right: tokens ? `${formatTokens(tokens)} tok` : "",
+    },
   };
 }
 
@@ -213,14 +229,16 @@ export function planCard(state: QuotaState, now: number): PlanCard {
   // Being rate limited doesn't matter while the numbers are recent.
   const recent = state.fetchedAtMs !== null && now - state.fetchedAtMs < RECENT_MS;
   const reason = state.error === "rate_limited" && recent ? null : state.error;
+  const title = planTitle(state, now);
   return {
-    title: state.name === "Claude" ? "Claude plan" : state.name,
+    title: title.name,
+    age: title.age,
     plan: state.plan,
     isClaude: state.name === "Claude",
     rows: state.rows.map((row) => ({
       label: row.label,
-      value: row.percent === null ? (row.amount ? formatAmount(row.amount) : "") : `${Math.round(row.percent)}%`,
-      percent: row.percent,
+      value: row.percent === null ? (row.amount ? formatAmount(row.amount) : "") : formatPercent(row.percent),
+      percent: isUnusedModel(row) ? null : row.percent,
       severity: row.severity,
       reset: shared || !row.resetsAt ? null : `Resets in ${formatResetCountdown(row.resetsAt, now)}`,
     })),
@@ -234,5 +252,5 @@ export function planCard(state: QuotaState, now: number): PlanCard {
 export function clockKey(state: QuotaState | null, now: number): string {
   if (!state) return "";
   const card = planCard(state, now);
-  return [card.error, card.reset?.left, ...card.rows.map((row) => row.reset)].join("|");
+  return [card.age, card.error, card.reset?.left, ...card.rows.map((row) => row.reset)].join("|");
 }

@@ -1,3 +1,5 @@
+import { formatDollars } from "./format.js";
+
 export interface Tokens {
   input: number;
   output: number;
@@ -15,6 +17,11 @@ export interface Totals {
 
 /** Dollars per token. */
 export type Prices = ReadonlyMap<string, Totals>;
+
+export interface ModelRef {
+  id: string;
+  providerID: string;
+}
 
 export interface SessionUsage {
   modelID: string;
@@ -41,6 +48,23 @@ export function sumTokens(sessions: ReadonlyArray<{ tokens: Tokens }>): Totals {
 export function newTokens(totals: Totals): number {
   return totals.input + totals.output + totals.cacheWrite;
 }
+
+/** How many other models the subagents used, not counting the ones that did nothing. */
+export function countOtherModels(
+  own: ModelRef | undefined,
+  subagents: ReadonlyArray<{ model?: ModelRef | undefined; tokens: Tokens }>,
+): number {
+  const others = subagents.flatMap(({ model, tokens }) => {
+    const used = sumTokens([{ tokens }]);
+    return model && !isSameModel(model, own) && newTokens(used) + used.cacheRead > 0 ? [modelKey(model)] : [];
+  });
+  return new Set(others).size;
+}
+
+const modelKey = ({ providerID, id }: ModelRef): string => `${providerID}/${id}`;
+
+const isSameModel = (one: ModelRef, other: ModelRef | undefined): boolean =>
+  other !== undefined && modelKey(one) === modelKey(other);
 
 export interface Cost {
   dollars: number;
@@ -81,6 +105,11 @@ export function costOf(sessions: readonly SessionUsage[], prices: Prices): Cost 
       used.cacheRead * price.cacheRead;
   }
   return unknown > 0 && known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
+}
+
+/** "$8.95", "≈ $8.95" from list prices, or "≥ $8.95" when some price is missing. */
+export function costText({ dollars, estimated, isPartial }: Cost): string {
+  return `${isPartial ? "\u2265 " : estimated ? "\u2248 " : ""}${formatDollars(dollars)}`;
 }
 
 export function parsePrices(tsv: string): Prices {

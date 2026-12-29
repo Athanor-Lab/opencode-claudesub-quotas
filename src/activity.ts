@@ -224,6 +224,9 @@ export function targetOf(tool: ToolCall): string {
   return (target as string).replace(/\s+/g, " ").trim();
 }
 
+export const hasFailed = (agent: { outcome?: string }): boolean =>
+  agent.outcome === "failed" || agent.outcome === "interrupted";
+
 export type AgentState = "running" | "waiting" | "failed";
 
 /**
@@ -239,6 +242,5 @@ export function agentState(
 ): AgentState | null {
   if (isRunning) return "running";
   if (hasRunningAgents) return "waiting";
-  const hasFailed = agent.outcome === "failed" || agent.outcome === "interrupted";
-  return hasFailed && (agent.time.idle ?? agent.time.updated) >= lastPromptMs ? "failed" : null;
+  return hasFailed(agent) && (agent.time.idle ?? agent.time.updated) >= lastPromptMs ? "failed" : null;
 }

@@ -115,7 +115,15 @@ const LIMITS: QuotaState = {
 
 /** Loads the bundle the way the app does, without the globals its runtime lacks. */
 async function start(
-  options: { sessionId?: string | null; narrow?: boolean; limits?: QuotaState | null; serverPart?: boolean } = {},
+  options: {
+    sessionId?: string | null;
+    narrow?: boolean;
+    limits?: QuotaState | null;
+    serverPart?: boolean;
+    /** Messages of the subagents that work since `busyMs`, newest first. */
+    working?: Record<string, object[]>;
+    busyMs?: number;
+  } = {},
 ) {
   const sessions: Record<string, any> = {
     root: session("root"),
@@ -125,6 +133,8 @@ async function start(
   const prompts: Record<string, string> = { root: "msg_1", other: "msg_9" };
   const asked: Array<{ id: string; maxAgeMs: number | null }> = [];
   const opened: unknown[] = [];
+  const pages: string[] = [];
+  for (const id of Object.keys(options.working ?? {})) sessions[id].time.busy = options.busyMs;
   const events = signal<[{ type: string; data: unknown }]>();
   const routes = signal<[unknown]>();
   const focus = signal<[boolean]>();
@@ -141,7 +151,14 @@ async function start(
   let slot: any;
 
   function get(path: string): unknown {
-    if (path === "/api/session/active") return { data: {} };
+    if (path === "/api/session/active") return { data: options.working ?? {} };
+    const history = /^\/api\/session\/(\w+)\/message\?(?:order=desc&)?limit=\d+(?:&cursor=(\d+))?$/.exec(path);
+    if (history) {
+      const [, id = "", cursor = "0"] = history;
+      pages.push(`${id} ${cursor}`);
+      const from = Number(cursor);
+      return { data: options.working?.[id]?.slice(from, from + 2) ?? [], cursor: { next: String(from + 2) } };
+    }
     const parent = /^\/api\/session\?parentID=(\w+)/.exec(path);
     if (parent) return { data: Object.values(sessions).filter((item) => item.parentID === parent[1]) };
     const message = /^\/api\/session\/(\w+)\/message\?type=(\w+)/.exec(path);
@@ -220,6 +237,7 @@ async function start(
     prompts,
     asked,
     opened,
+    pages,
     fired: () => fired,
     draw: (width = 1440): Node | null =>
       slot.render({ Memo: (_: string, __: string, build: () => Node) => build() }, { width }),
@@ -265,6 +283,7 @@ describe("the column", () => {
       "List price",
       "\u2248 $0.36",
       "Output per reply",
+      "max 900",
     ]);
     const chart = all(app.draw()).find((item) => item.type === "chart");
     expect(chart?.props["series"][0].values).toEqual([900, 500]);
@@ -279,6 +298,31 @@ describe("the column", () => {
     expect(words).toContain("Resets in 13h");
     const bars = all(app.draw()).filter((item) => item.type === "progressBar");
     expect(bars.map((bar) => [bar.props["value"], bar.props["tone"]])).toEqual([[77, "warning"]]);
+  });
+
+  test("tells other models, old numbers and unused limits like the terminal", async () => {
+    const rows = [
+      { id: "a", label: "Weekly", percent: 99.7, resetsAt: null, severity: "critical" as const },
+      {
+        id: "b",
+        label: "Weekly \u00b7 Fable",
+        percent: 0,
+        resetsAt: null,
+        severity: "normal" as const,
+        isSingleModel: true,
+      },
+    ];
+    const app = await start({ limits: { ...LIMITS, rows, fetchedAtMs: NOW - 14 * 60_000 } });
+    const words = card(app.draw(), "Claude plan");
+    expect(words[0]).toBe("Claude plan \u00b7 14m ago");
+    expect(words).toContain("99%");
+    expect(all(app.draw()).filter((item) => item.type === "progressBar")).toHaveLength(1);
+    expect(card(app.draw(), "Session")).not.toContain("+1");
+    await app.emit("session.model.selected", {
+      sessionID: "child",
+      model: { providerID: "claude-agent", id: "haiku" },
+    });
+    expect(card(app.draw(), "Session")).toContain("+1");
   });
 
   test("leaves the plan out when the provider doesn't tell its limits", async () => {
@@ -335,13 +379,38 @@ describe("activity", () => {
     const running = card(app.draw(), "Activity");
     expect(running).toContain("Review the change");
     expect(running).toContain("general \u00b7 working");
-    expect(running).toContain("12K tok");
+    // Its earlier rounds don't count.
+    const steps = async (id: string, output: number) =>
+      app.emit("session.step.ended", { sessionID: "child", assistantMessageID: id, tokens: tokens(0, output, 900) });
+    await steps("msg_a", 1_200);
+    await steps("msg_b", 300);
+    expect(card(app.draw(), "Activity")).toContain("2K tok");
     const row = all(app.draw()).find((item) => item.props["key"] === "agent-child")!;
     row.props["onPress"]();
     expect(app.opened).toEqual([{ sessionId: "child", server: "local" }]);
 
     await app.emit("session.execution.succeeded", { sessionID: "child" });
     expect(card(app.draw(), "Activity")).not.toContain("Review the change");
+  });
+
+  test("reads what a subagent did in its round before the window was there", async () => {
+    const reply = (id: string, created: number, output: number) => ({
+      id,
+      type: "assistant",
+      time: { created },
+      tokens: tokens(0, output, 0),
+    });
+    const messages = [
+      reply("old", NOW - 50_000, 90_000),
+      reply("one", NOW - 8_000, 4_000),
+      reply("two", NOW - 5_000, 3_000),
+    ];
+    const app = await start({ working: { child: messages.toReversed() }, busyMs: NOW - 9_000 });
+    const words = card(app.draw(), "Activity");
+    expect(words).toContain("general \u00b7 working");
+    expect(words).toContain("7K tok");
+    // Only as far back as it needs to.
+    expect(app.pages).toEqual(["child 0", "child 2"]);
   });
 
   test("redraws by the clock only while something runs and the window has focus", async () => {

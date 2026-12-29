@@ -1,6 +1,7 @@
 import type { OpenCodeEvent } from "@opencode/client";
-import { createActivityTracker, createReplyWatcher } from "../activity.js";
+import { createActivityTracker, createReplyWatcher, hasFailed } from "../activity.js";
 import type { LimitsOutput, PricesOutput } from "../rpc.js";
+import { roundTokens, type Round } from "../round.js";
 import type { Prices, Tokens } from "../session.js";
 import type { QuotaState } from "../types.js";
 
@@ -11,6 +12,8 @@ const PATIENCE = 3;
 const RETRY_S = 5;
 const PAGE = 100;
 const MAX_REPLIES = 34;
+/** Rounds with more messages than this show no tokens. */
+const MAX_ROUND_PAGES = 15;
 
 const EMPTY: QuotaState = { name: "Limits", rows: [], plan: null, fetchedAtMs: null, error: null };
 
@@ -56,8 +59,16 @@ type Message = {
   id: string;
   time: { created: number };
   model?: ModelRef;
-  tokens?: { output: number; reasoning: number };
+  type: string;
+  tokens?: Tokens;
 };
+
+/** The replies of a subagent's last round, by message. */
+interface Work {
+  /** Its start was seen or read. Until then some replies may be missing. */
+  isWhole: boolean;
+  replies: Map<string, Tokens>;
+}
 
 /** Follows the session on screen, its subagents and the limits of its provider. */
 export function createStore(host: StoreHost) {
@@ -69,6 +80,7 @@ export function createStore(host: StoreHost) {
   const answered = new Map<string, ModelRef>();
   const prompts = new Map<string, { id: string; createdMs: number }>();
   const replies = new Map<string, number[]>();
+  const work = new Map<string, Work>();
   /** By integration. Null is a provider that has no limits to show. */
   const limits = new Map<string, QuotaState | null>();
   let prices: Prices = new Map();
@@ -161,6 +173,34 @@ export function createStore(host: StoreHost) {
     replies.set(id, written.reverse());
   }
 
+  /** Reads the replies of a round that started before the window saw it. */
+  async function loadWork(agent: SessionInfo): Promise<void> {
+    const mine = workOf(agent.id);
+    if (mine.isWhole) return;
+    const { busy, created, updated } = agent.time;
+    const round: Round = { startMs: busy ?? created, endMs: updated };
+    const messages: Message[] = [];
+    let path = `/api/session/${agent.id}/message?order=desc&limit=${PAGE}`;
+    for (let count = 0; count < MAX_ROUND_PAGES && path; count++) {
+      const page = await host.api.get<Page<Message>>(path);
+      if (!page) return;
+      messages.push(...page.data);
+      const next = page.cursor?.next;
+      path = next ? `/api/session/${agent.id}/message?limit=${PAGE}&cursor=${encodeURIComponent(next)}` : "";
+      if (!roundTokens(messages, round, !path)) continue;
+      for (const { id, type, time, tokens } of messages)
+        if (type === "assistant" && tokens && time.created >= round.startMs) mine.replies.set(id, tokens);
+      mine.isWhole = true;
+      return;
+    }
+  }
+
+  function workOf(id: string): Work {
+    const known = work.get(id) ?? { isWhole: false, replies: new Map<string, Tokens>() };
+    work.set(id, known);
+    return known;
+  }
+
   /** `maxAgeMs` 0 always fetches. The server shares one request between all the windows. */
   async function refreshLimits(id: string, maxAgeMs: number, directory: string | undefined): Promise<void> {
     const output = await host.api.rpc<LimitsOutput>("limits", { id, maxAgeMs }, directory);
@@ -198,7 +238,7 @@ export function createStore(host: StoreHost) {
   /** The window shows another session, or none. */
   async function open(id: string | undefined, serverKey: string | undefined): Promise<void> {
     if (serverKey !== server) {
-      for (const map of [sessions, answered, prompts, replies, limits, turns, running]) map.clear();
+      for (const map of [sessions, answered, prompts, replies, work, limits, turns, running]) map.clear();
       askedPrices = false;
       server = serverKey;
     }
@@ -215,6 +255,10 @@ export function createStore(host: StoreHost) {
     followProvider();
     await loadRunning();
     host.changed();
+    // The others left the card.
+    const shown = descendants(id).filter((agent) => running.has(agent.id) || hasFailed(agent));
+    for (const agent of shown) await loadWork(agent);
+    if (shown.length > 0) host.changed();
   }
 
   /** A turn ended. Reads what it cost, and fetches the limits if it answered a prompt. */
@@ -233,7 +277,7 @@ export function createStore(host: StoreHost) {
   function handle(type: string, data: unknown): void {
     const event = { type, data } as OpenCodeEvent;
     tracker.handle(event, host.now());
-    const details = data as Partial<SessionInfo> & { sessionID?: string };
+    const details = data as Partial<SessionInfo> & { sessionID?: string; assistantMessageID?: string };
     const id = details.sessionID;
     if (!id) return;
     const session = sessions.get(id);
@@ -245,6 +289,7 @@ export function createStore(host: StoreHost) {
       case "session.execution.started":
         turns.set(id, (turns.get(id) ?? 0) + 1);
         running.add(id);
+        work.set(id, { isWhole: true, replies: new Map() });
         if (session) {
           session.time.busy = host.now();
           delete session.outcome;
@@ -285,6 +330,8 @@ export function createStore(host: StoreHost) {
         if (id === routed || (session && !session.parentID)) void loadPrompt(id).then(() => host.changed());
         return;
       case "session.step.ended":
+        if (details.assistantMessageID && details.tokens)
+          workOf(id).replies.set(details.assistantMessageID, details.tokens);
         if (id === routed) void loadReplies(id).then(() => host.changed());
         return;
       case "session.deleted":
@@ -324,6 +371,11 @@ export function createStore(host: StoreHost) {
       routed !== undefined && [routed, ...descendants(routed).map((item) => item.id)].some((id) => running.has(id)),
     lastPromptMs: (id: string) => prompts.get(id)?.createdMs ?? Infinity,
     replies: (id: string) => replies.get(id) ?? [],
+    /** The tokens of each reply in a subagent's last round, or null while they aren't all known. */
+    roundTokens(id: string): Tokens[] | null {
+      const known = work.get(id);
+      return known?.isWhole ? [...known.replies.values()] : null;
+    },
     prices: () => prices,
     limits: () => {
       const provider = routed ? providerOf(routed) : undefined;

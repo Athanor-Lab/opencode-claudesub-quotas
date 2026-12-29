@@ -168,16 +168,17 @@ function targetOf(tool) {
   const target = ["description", "command", "pattern", "query", "url", "id"].map((key) => tool.input[key]).find((value) => typeof value === "string") ?? "";
   return target.replace(/\s+/g, " ").trim();
 }
+var hasFailed = (agent) => agent.outcome === "failed" || agent.outcome === "interrupted";
 function agentState(agent, isRunning, hasRunningAgents, lastPromptMs) {
   if (isRunning)
     return "running";
   if (hasRunningAgents)
     return "waiting";
-  const hasFailed = agent.outcome === "failed" || agent.outcome === "interrupted";
-  return hasFailed && (agent.time.idle ?? agent.time.updated) >= lastPromptMs ? "failed" : null;
+  return hasFailed(agent) && (agent.time.idle ?? agent.time.updated) >= lastPromptMs ? "failed" : null;
 }
 
 // src/format.ts
+var OLD_MS = 5 * 60000;
 function formatNumber(value) {
   return group(String(value));
 }
@@ -196,6 +197,11 @@ function formatTokens(value) {
 }
 function formatDollars(value) {
   return `$${formatCents(value)}`;
+}
+function formatPercent(percent) {
+  if (percent > 0 && percent < 1)
+    return "<1%";
+  return `${percent < 100 ? Math.min(99, Math.round(percent)) : 100}%`;
 }
 function formatAmount({ value, unit }) {
   if (!/^[A-Z]{3}$/.test(unit))
@@ -227,6 +233,16 @@ function errorText({ name, error }) {
     default:
       return `HTTP ${error.slice("http_".length)} from ${service}`;
   }
+}
+function planTitle({ name, fetchedAtMs }, nowMs) {
+  const ageMs = fetchedAtMs === null ? 0 : nowMs - fetchedAtMs;
+  return {
+    name: name === "Claude" ? "Claude plan" : name,
+    age: ageMs > OLD_MS ? ` · ${formatSpan(ageMs)} ago` : ""
+  };
+}
+function isUnusedModel(row) {
+  return row.isSingleModel === true && row.percent === 0;
 }
 function formatResetCountdown(resetsAt, nowMs) {
   const deltaMs = resetsAt === null ? NaN : new Date(resetsAt).getTime() - nowMs;
@@ -276,6 +292,15 @@ function sumTokens(sessions) {
 function newTokens(totals) {
   return totals.input + totals.output + totals.cacheWrite;
 }
+function countOtherModels(own, subagents) {
+  const others = subagents.flatMap(({ model, tokens }) => {
+    const used = sumTokens([{ tokens }]);
+    return model && !isSameModel(model, own) && newTokens(used) + used.cacheRead > 0 ? [modelKey(model)] : [];
+  });
+  return new Set(others).size;
+}
+var modelKey = ({ providerID, id }) => `${providerID}/${id}`;
+var isSameModel = (one, other) => other !== undefined && modelKey(one) === modelKey(other);
 function costOf(sessions, prices) {
   let dollars = 0;
   let known = 0;
@@ -301,9 +326,25 @@ function costOf(sessions, prices) {
   }
   return unknown > 0 && known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
 }
+function costText({ dollars, estimated, isPartial }) {
+  return `${isPartial ? "≥ " : estimated ? "≈ " : ""}${formatDollars(dollars)}`;
+}
 function priceKey(modelName) {
   const name = modelName.toLowerCase().replace(/^claude\s+/, "");
   return `claude-${name.replace(/[\s.]+/g, "-")}`;
+}
+
+// src/round.ts
+var SLACK_MS = 250;
+function lastRound(time, seen, nowMs) {
+  const startMs = Math.max(time.busy ?? time.created, seen?.startedMs ?? 0);
+  const endMs = nowMs ?? Math.max(time.idle ?? time.updated, seen?.endedMs ?? 0);
+  return { startMs, endMs: Math.max(startMs, endMs) };
+}
+function roundTokens(messages, { startMs }, isAll = false) {
+  if (!isAll && !messages.some((message) => message.time.created <= startMs + SLACK_MS))
+    return null;
+  return messages.flatMap(({ type, time, tokens }) => type === "assistant" && tokens && time.created >= startMs ? [tokens] : []);
 }
 
 // src/gui/model.ts
@@ -330,10 +371,13 @@ function sessionCard(store, modelName) {
     cost: item.cost
   }));
   const totals = sumTokens(usage);
+  const subagents = store.descendants(root).map(({ id, tokens }) => ({ model: store.model(id), tokens }));
+  const others = countOtherModels(store.model(root), subagents);
   const cost = costOf(usage, store.prices());
   const replies = store.replies(root);
   return {
     model: name(root) || null,
+    otherModels: others > 0 ? `+${others}` : null,
     effort: effortOf(store.model(root)),
     tokens: [
       { label: "Input", value: formatTokens(totals.input) },
@@ -344,9 +388,10 @@ function sessionCard(store, modelName) {
     cacheRead: formatTokens(totals.cacheRead),
     cost: cost && {
       label: cost.estimated ? "List price" : "Cost",
-      value: `${cost.estimated ? "≈ " : ""}${formatDollars(cost.dollars)}`
+      value: costText(cost)
     },
-    replies: replies.length > 1 ? replies : []
+    replies: replies.length > 1 ? replies : [],
+    longestReply: `max ${formatTokens(Math.max(0, ...replies))}`
   };
 }
 function activityLines(store, now) {
@@ -416,16 +461,20 @@ function agentLines(store, root, now) {
 }
 function agentLine(store, agent, state, now) {
   const failed = state === "failed";
-  const { busy, idle, created, updated } = agent.time;
-  const tokens = newTokens(sumTokens([agent]));
+  const round = lastRound(agent.time, store.tracker.get(agent.id), failed ? null : now);
+  const used = store.roundTokens(agent.id);
+  const tokens = used && newTokens(sumTokens(used.map((tokens) => ({ tokens }))));
   const step = failed ? agent.outcome : state === "waiting" ? state : currentStep(store, agent.id);
   return {
     kind: "agent",
     agentID: agent.id,
     tone: failed ? "danger" : "running",
     text: agent.title ?? "Subagent",
-    right: formatElapsed((failed ? idle ?? updated : now) - (busy ?? created)),
-    detail: { text: [agent.agent, step].filter(Boolean).join(" · "), right: `${formatTokens(tokens)} tok` }
+    right: formatElapsed(round.endMs - round.startMs),
+    detail: {
+      text: [agent.agent, step].filter(Boolean).join(" · "),
+      right: tokens ? `${formatTokens(tokens)} tok` : ""
+    }
   };
 }
 function currentStep(store, id) {
@@ -451,14 +500,16 @@ function planCard(state, now) {
   const shared = first?.resetsAt && others.every((row) => row.resetsAt === first.resetsAt) ? first.resetsAt : null;
   const recent = state.fetchedAtMs !== null && now - state.fetchedAtMs < RECENT_MS;
   const reason = state.error === "rate_limited" && recent ? null : state.error;
+  const title = planTitle(state, now);
   return {
-    title: state.name === "Claude" ? "Claude plan" : state.name,
+    title: title.name,
+    age: title.age,
     plan: state.plan,
     isClaude: state.name === "Claude",
     rows: state.rows.map((row) => ({
       label: row.label,
-      value: row.percent === null ? row.amount ? formatAmount(row.amount) : "" : `${Math.round(row.percent)}%`,
-      percent: row.percent,
+      value: row.percent === null ? row.amount ? formatAmount(row.amount) : "" : formatPercent(row.percent),
+      percent: isUnusedModel(row) ? null : row.percent,
       severity: row.severity,
       reset: shared || !row.resetsAt ? null : `Resets in ${formatResetCountdown(row.resetsAt, now)}`
     })),
@@ -471,7 +522,7 @@ function clockKey(state, now) {
   if (!state)
     return "";
   const card = planCard(state, now);
-  return [card.error, card.reset?.left, ...card.rows.map((row) => row.reset)].join("|");
+  return [card.age, card.error, card.reset?.left, ...card.rows.map((row) => row.reset)].join("|");
 }
 
 // src/gui/store.ts
@@ -481,6 +532,7 @@ var PATIENCE = 3;
 var RETRY_S = 5;
 var PAGE = 100;
 var MAX_REPLIES = 34;
+var MAX_ROUND_PAGES = 15;
 var EMPTY = { name: "Limits", rows: [], plan: null, fetchedAtMs: null, error: null };
 function createStore(host) {
   const sessions = new Map;
@@ -489,6 +541,7 @@ function createStore(host) {
   const answered = new Map;
   const prompts = new Map;
   const replies = new Map;
+  const work = new Map;
   const limits = new Map;
   let prices = new Map;
   let askedPrices = false;
@@ -572,6 +625,35 @@ function createStore(host) {
     const written = answer.data.flatMap((message) => message.tokens ? [message.tokens.output + message.tokens.reasoning] : []);
     replies.set(id, written.reverse());
   }
+  async function loadWork(agent) {
+    const mine = workOf(agent.id);
+    if (mine.isWhole)
+      return;
+    const { busy, created, updated } = agent.time;
+    const round = { startMs: busy ?? created, endMs: updated };
+    const messages = [];
+    let path = `/api/session/${agent.id}/message?order=desc&limit=${PAGE}`;
+    for (let count = 0;count < MAX_ROUND_PAGES && path; count++) {
+      const page = await host.api.get(path);
+      if (!page)
+        return;
+      messages.push(...page.data);
+      const next = page.cursor?.next;
+      path = next ? `/api/session/${agent.id}/message?limit=${PAGE}&cursor=${encodeURIComponent(next)}` : "";
+      if (!roundTokens(messages, round, !path))
+        continue;
+      for (const { id, type, time, tokens } of messages)
+        if (type === "assistant" && tokens && time.created >= round.startMs)
+          mine.replies.set(id, tokens);
+      mine.isWhole = true;
+      return;
+    }
+  }
+  function workOf(id) {
+    const known = work.get(id) ?? { isWhole: false, replies: new Map };
+    work.set(id, known);
+    return known;
+  }
   async function refreshLimits(id, maxAgeMs, directory) {
     const output = await host.api.rpc("limits", { id, maxAgeMs }, directory);
     if (output && output.state !== undefined) {
@@ -606,7 +688,7 @@ function createStore(host) {
   }
   async function open(id, serverKey) {
     if (serverKey !== server) {
-      for (const map of [sessions, answered, prompts, replies, limits, turns, running])
+      for (const map of [sessions, answered, prompts, replies, work, limits, turns, running])
         map.clear();
       askedPrices = false;
       server = serverKey;
@@ -626,6 +708,11 @@ function createStore(host) {
     followProvider();
     await loadRunning();
     host.changed();
+    const shown = descendants(id).filter((agent) => running.has(agent.id) || hasFailed(agent));
+    for (const agent of shown)
+      await loadWork(agent);
+    if (shown.length > 0)
+      host.changed();
   }
   async function settle(event, id) {
     const session = await loadSession(id);
@@ -658,6 +745,7 @@ function createStore(host) {
       case "session.execution.started":
         turns.set(id, (turns.get(id) ?? 0) + 1);
         running.add(id);
+        work.set(id, { isWhole: true, replies: new Map });
         if (session) {
           session.time.busy = host.now();
           delete session.outcome;
@@ -702,6 +790,8 @@ function createStore(host) {
           loadPrompt(id).then(() => host.changed());
         return;
       case "session.step.ended":
+        if (details.assistantMessageID && details.tokens)
+          workOf(id).replies.set(details.assistantMessageID, details.tokens);
         if (id === routed)
           loadReplies(id).then(() => host.changed());
         return;
@@ -734,6 +824,10 @@ function createStore(host) {
     busy: () => routed !== undefined && [routed, ...descendants(routed).map((item) => item.id)].some((id) => running.has(id)),
     lastPromptMs: (id) => prompts.get(id)?.createdMs ?? Infinity,
     replies: (id) => replies.get(id) ?? [],
+    roundTokens(id) {
+      const known = work.get(id);
+      return known?.isWhole ? [...known.replies.values()] : null;
+    },
     prices: () => prices,
     limits: () => {
       const provider = routed ? providerOf(routed) : undefined;
@@ -789,8 +883,11 @@ var SEVERITY = {
 function createView(ui) {
   const row = (children, props = {}) => ui.row({ w: "full", gap: 8, align: "center", ...props }, children);
   const pair = (left, right, leftStyle = LABEL, rightStyle = VALUE) => row([ui.text(left, { ...leftStyle, ...FILL }), ui.text(right, rightStyle)]);
-  const card = (title, children, extra) => ui.col({ key: title, w: "full", ...CARD }, [
-    row([ui.text(title, { size: 12, weight: "medium", color: "text-strong", ...FILL }), ...extra ? [extra] : []], {
+  const card = (title, children, extra, age = "") => ui.col({ key: title, w: "full", ...CARD }, [
+    row([
+      ui.text(title + age, { size: 12, weight: "medium", color: "text-strong", ...FILL }),
+      ...extra ? [extra] : []
+    ], {
       h: 18
     }),
     ...children
@@ -809,6 +906,7 @@ function createView(ui) {
       ...data.model ? [
         row([
           ui.text(data.model, { size: 13, weight: "medium", color: "text-strong", ...FILL }),
+          ...data.otherModels ? [ui.text(data.otherModels, LABEL)] : [],
           ...data.effort ? effort(data.effort) : []
         ])
       ] : [],
@@ -828,7 +926,7 @@ function createView(ui) {
             height: 24,
             series: [{ values: data.replies, color: "accent" }]
           }),
-          ui.text("Output per reply", HINT)
+          pair("Output per reply", data.longestReply, HINT, HINT)
         ])
       ] : []
     ]);
@@ -896,7 +994,7 @@ function createView(ui) {
       ...data.reset ? [pair(data.reset.left, data.reset.right, HINT, HINT)] : [],
       ...data.error ? [ui.text(data.error, { size: 12, color: "status-warning", wrap: true })] : [],
       ...data.loading ? [row([ui.loader({ size: 12 }), ui.text("Loading…", LABEL)], { gap: 6 })] : []
-    ], badge);
+    ], badge, data.age);
   }
   return function column(cards, open) {
     const content = [

@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, on, Show } from "solid-js";
 import { ActivityCard } from "./activity-card.js";
 import { createActivityTracker, createReplyWatcher } from "./activity.js";
 import { PlanCard, SessionCard } from "./cards.js";
-import { renderPanel } from "./format.js";
+import { planTitle, renderPanel } from "./format.js";
 import { Quotas, type LimitsOutput } from "./rpc.js";
 import { loadPrices } from "./pricing.js";
 import type { Prices } from "./session.js";
@@ -104,7 +104,9 @@ export default Plugin.define({
     context.ui.slot({
       prepend: "sidebar.footer",
       render: (input) => (
-        <Show when={states()[providerOf(input.sessionID) ?? ""]}>{(state) => <PlanCard state={state()} now={now()} />}</Show>
+        <Show when={states()[providerOf(input.sessionID) ?? ""]}>
+          {(state) => <PlanCard state={state()} now={now()} />}
+        </Show>
       ),
     });
 
@@ -119,7 +121,7 @@ export default Plugin.define({
       const state = states()[current() ?? ""];
       if (!state) return context.ui.toast.show({ message: whyNoLimits(state), variant: "info" });
       context.ui.toast.show({
-        title: title ?? (state.name === "Claude" ? "Claude plan" : state.name),
+        title: title ?? planTitle(state, Date.now()).name,
         message: renderPanel(state, Date.now()),
         variant: state.error ? "warning" : "info",
         duration,

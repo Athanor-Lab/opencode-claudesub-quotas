@@ -33,11 +33,17 @@ export function createView(ui: Ui) {
     ui.row({ w: "full", gap: 8, align: "center", ...props }, children);
   const pair = (left: string, right: string, leftStyle = LABEL, rightStyle = VALUE) =>
     row([ui.text(left, { ...leftStyle, ...FILL }), ui.text(right, rightStyle)]);
-  const card = (title: string, children: UiNode[], extra?: UiNode) =>
+  const card = (title: string, children: UiNode[], extra?: UiNode, age = "") =>
     ui.col({ key: title, w: "full", ...CARD }, [
-      row([ui.text(title, { size: 12, weight: "medium", color: "text-strong", ...FILL }), ...(extra ? [extra] : [])], {
-        h: 18,
-      }),
+      row(
+        [
+          ui.text(title + age, { size: 12, weight: "medium", color: "text-strong", ...FILL }),
+          ...(extra ? [extra] : []),
+        ],
+        {
+          h: 18,
+        },
+      ),
       ...children,
     ]);
 
@@ -64,6 +70,7 @@ export function createView(ui: Ui) {
         ? [
             row([
               ui.text(data.model, { size: 13, weight: "medium", color: "text-strong", ...FILL }),
+              ...(data.otherModels ? [ui.text(data.otherModels, LABEL)] : []),
               ...(data.effort ? effort(data.effort) : []),
             ]),
           ]
@@ -94,7 +101,7 @@ export function createView(ui: Ui) {
                 height: 24,
                 series: [{ values: data.replies, color: "accent" }],
               }),
-              ui.text("Output per reply", HINT),
+              pair("Output per reply", data.longestReply, HINT, HINT),
             ]),
           ]
         : []),
@@ -196,6 +203,7 @@ export function createView(ui: Ui) {
         ...(data.loading ? [row([ui.loader({ size: 12 }), ui.text("Loading\u2026", LABEL)], { gap: 6 })] : []),
       ],
       badge,
+      data.age,
     );
   }
 

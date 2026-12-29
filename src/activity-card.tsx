@@ -16,7 +16,8 @@ import { truncateEnd, truncateStart } from "./columns.js";
 import { descendants } from "./family.js";
 import { formatElapsed, formatTokens } from "./format.js";
 import { FRAME_MS, sparkline, spinner } from "./graphics.js";
-import { createRoundReader, lastRound } from "./round.js";
+import { lastRound } from "./round.js";
+import { createRoundReader } from "./round-reader.js";
 import { newTokens, sumTokens } from "./session.js";
 
 const MAX_TOOLS = 3;

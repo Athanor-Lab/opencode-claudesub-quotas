@@ -9,24 +9,22 @@ import { columnsOf, truncateEnd } from "./columns.js";
 import {
   errorText,
   formatAmount,
-  formatDollars,
   formatPercent,
   formatTokens,
   formatResetCountdown,
   formatResetDay,
-  formatSpan,
+  isUnusedModel,
+  planTitle,
 } from "./format.js";
 import { barCells, EMPTY, effortDots, FULL, PACE, paceCell, ROUND_END, ROUND_START, sparkline } from "./graphics.js";
 import { planStyle, plasmaColor, type RGB } from "./plasma.js";
-import { costOf, newTokens, sumTokens, type Prices } from "./session.js";
+import { costOf, costText, countOtherModels, newTokens, sumTokens, type Prices } from "./session.js";
 import type { QuotaRow, QuotaState } from "./types.js";
 
 // The sidebar is 38 columns wide inside its padding. Its scrolling part keeps one for the
 // scrollbar, and the cards at the bottom do the same to line up. Border and padding take 4.
 export const WIDTH = 33;
 const RECENT_MS = 10 * 60_000;
-/** From when the title tells the age of the numbers. */
-const OLD_MS = 5 * 60_000;
 const PLASMA_FRAME_MS = 100;
 
 export function Card(props: { title: string; children: JSX.Element }) {
@@ -161,11 +159,9 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
     return row.severity === "warning" ? feedback.warning.base : base;
   };
   const title = () => {
-    const { name, fetchedAtMs } = props.state;
-    const ageMs = fetchedAtMs === null ? 0 : props.now - fetchedAtMs;
-    const age = ageMs > OLD_MS ? ` \u00b7 ${formatSpan(ageMs)} ago` : "";
+    const { name, age } = planTitle(props.state, props.now);
     // The border keeps a space and a line on each side of the title.
-    return truncateEnd(name === "Claude" ? "Claude plan" : name, WIDTH - 2 - columnsOf(age)) + age;
+    return truncateEnd(name, WIDTH - 2 - columnsOf(age)) + age;
   };
   // Limits that reset together share one line at the bottom.
   const sharedReset = createMemo(() => {
@@ -210,7 +206,7 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
                 </text>
               }
             />
-            <Show when={row.percent !== null && !(row.isSingleModel && row.percent === 0)}>
+            <Show when={row.percent !== null && !isUnusedModel(row)}>
               <LimitBar percent={row.percent!} pace={paceCell(row.resetsAt, row.windowMs, props.now, WIDTH)} />
             </Show>
           </box>
@@ -268,16 +264,8 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
   );
   /** " +1" when the subagents used another model. */
   const otherModels = createMemo(() => {
-    const keyOf = (ref: { id: string; providerID: string } | undefined) => ref && `${ref.providerID}/${ref.id}`;
-    const own = keyOf(data.session.get(props.sessionID)?.model);
-    const others = subagents().flatMap((id) => {
-      const session = data.session.get(id);
-      const key = keyOf(session?.model);
-      if (!session || !key || key === own) return [];
-      const used = sumTokens([session]);
-      return newTokens(used) + used.cacheRead > 0 ? [key] : [];
-    });
-    const count = new Set(others).size;
+    const infos = subagents().flatMap((id) => data.session.get(id) ?? []);
+    const count = countOtherModels(data.session.get(props.sessionID)?.model, infos);
     return count > 0 ? ` +${count}` : "";
   });
   const totals = createMemo(() => sumTokens(usage()));
@@ -344,7 +332,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
             left={<text fg={labelColor(context.theme)}>{current().estimated ? "$ list price" : "$ cost"}</text>}
             right={
               <text fg={context.theme.text.base}>
-                <b>{`${current().isPartial ? "\u2265 " : current().estimated ? "\u2248 " : ""}${formatDollars(current().dollars)}`}</b>
+                <b>{costText(current())}</b>
               </text>
             }
           />
