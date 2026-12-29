@@ -74,6 +74,32 @@ describe("Session", () => {
     expect((await agent.rows()).at(-1)).toMatch(/cache read/);
   });
 
+  test("counts the other models that its subagents used", async () => {
+    const context = createContext();
+    const model = (id: string, variant?: string) => ({ id, providerID: "claude-agent", variant });
+    context.addSession({ id: "main", model: model("opus", "max"), tokens: tokens(1) });
+    const { rows } = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} />);
+    context.addSession({ id: "same", parentID: "main", model: model("opus", "low"), tokens: tokens(1) });
+    context.addSession({ id: "unused", parentID: "main", model: model("sonnet") });
+    expect((await rows())[0]).toMatch(/^Claude Opus 5\.6 +\u25cf{5} max$/);
+    context.addSession({ id: "a", parentID: "main", model: model("haiku"), tokens: tokens(0, 0, 0, 5) });
+    context.addSession({ id: "b", parentID: "a", model: model("haiku"), tokens: tokens(5) });
+    expect((await rows())[0]).toMatch(/^Claude Opus 5\.6 \+1 +\u25cf{5} max$/);
+    context.addSession({ id: "c", parentID: "main", model: model("sonnet"), tokens: tokens(5) });
+    context.setStore("models", 0, "name" as never, "A model with a very long name" as never);
+    expect((await rows())[0]).toMatch(/^A model with a v\S*\u2026 \+2 +\u25cf{5} max$/);
+  });
+
+  test("tells the longest of the replies in the chart", async () => {
+    const context = createContext();
+    const reply = (output: number) => ({ type: "assistant", tokens: tokens(0, output), time: { created: 0 } });
+    // The first one is too old for the chart.
+    const messages = [reply(900_000), ...Array.from({ length: 32 }, () => reply(10)), reply(42_400)];
+    context.addSession({ id: "main", messages });
+    const { rows } = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} />);
+    expect((await rows()).at(-1)).toMatch(/^output per reply +max 42K$/);
+  });
+
   test("red is only for what goes wrong", async () => {
     const context = createContext();
     const reply = { type: "assistant", tokens: tokens(0, 10), time: { created: 0 } };

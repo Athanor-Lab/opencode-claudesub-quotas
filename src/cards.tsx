@@ -257,23 +257,39 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
     return models.find((item) => item.id === ref.id && item.providerID === ref.providerID)?.name ?? ref.id;
   }
 
-  // The session and its subagents.
+  const subagents = createMemo(() => descendants(data.session, props.sessionID));
   const usage = createMemo(() =>
-    [props.sessionID, ...descendants(data.session, props.sessionID)].flatMap((id) => {
+    [props.sessionID, ...subagents()].flatMap((id) => {
       const session = data.session.get(id);
       if (!session) return [];
       const { model, tokens, cost } = session;
       return [{ modelID: model?.id ?? "", modelName: model ? modelName(model) : "", tokens, cost }];
     }),
   );
+  /** " +1" when the subagents used another model. */
+  const otherModels = createMemo(() => {
+    const keyOf = (ref: { id: string; providerID: string } | undefined) => ref && `${ref.providerID}/${ref.id}`;
+    const own = keyOf(data.session.get(props.sessionID)?.model);
+    const others = subagents().flatMap((id) => {
+      const session = data.session.get(id);
+      const key = keyOf(session?.model);
+      if (!session || !key || key === own) return [];
+      const used = sumTokens([session]);
+      return newTokens(used) + used.cacheRead > 0 ? [key] : [];
+    });
+    const count = new Set(others).size;
+    return count > 0 ? ` +${count}` : "";
+  });
   const totals = createMemo(() => sumTokens(usage()));
   const cost = createMemo(() => costOf(usage(), props.prices));
+  /** The output of the last replies, as many as the chart shows. */
   const replies = createMemo(() =>
     data.session.message
       .list(props.sessionID)
       .flatMap((message) =>
         message.type === "assistant" && message.tokens ? [message.tokens.output + message.tokens.reasoning] : [],
-      ),
+      )
+      .slice(-WIDTH),
   );
 
   const lines = createMemo(() => {
@@ -296,7 +312,8 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
           <Row
             left={
               <text fg={context.theme.text.base}>
-                <b>{fitLeft(current().name, effort(current().effort).join(""), WIDTH)}</b>
+                <b>{fitLeft(current().name, otherModels() + effort(current().effort).join(""), WIDTH)}</b>
+                <span style={{ fg: labelColor(context.theme) }}>{otherModels()}</span>
               </text>
             }
             right={
@@ -335,7 +352,10 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
       </Show>
       <Show when={replies().length > 1}>
         <text fg={context.theme.hue.accent[500]}>{sparkline(replies(), WIDTH)}</text>
-        <text fg={labelColor(context.theme)}>output per reply</text>
+        <Row
+          left={<text fg={labelColor(context.theme)}>output per reply</text>}
+          right={<text fg={labelColor(context.theme)}>{`max ${formatTokens(Math.max(...replies()))}`}</text>}
+        />
       </Show>
     </Card>
   );
