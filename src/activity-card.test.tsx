@@ -48,29 +48,21 @@ test("says that it is idle while nothing works, above what is left of the last p
   expect((await rows()).join("\n")).not.toContain("Idle");
 });
 
-test("the colors of Idle flow only while someone can see them", async () => {
-  const timers = watchTimers(100);
+test("has no timer of any pace while it is idle, and one color", async () => {
   const context = createContext();
   context.addSession({ id: "main" });
-  const { screen } = await show(context);
-  const colors = async () => {
-    await screen.renderOnce();
-    return screen.captureSpans().lines[1]!.spans.map((span) => span.fg.toInts().join());
-  };
-  const before = await colors();
-  await Bun.sleep(400);
-  expect(await colors()).not.toEqual(before);
-  context.listeners.blur.forEach((run) => run());
-  expect(timers()).toBe(0);
-  context.listeners.focus.forEach((run) => run());
-  expect(timers()).toBe(1);
-  await screen.dispose();
-  expect(timers()).toBe(0);
-
-  const still = createContext({ animate: false });
-  still.addSession({ id: "main" });
-  expect(await (await show(still)).rows()).toEqual([expect.stringMatching(IDLE)]);
-  expect(timers()).toBe(0);
+  const timers = watchTimers();
+  // The screen of a test may have its own.
+  await draw(context, () => <box />);
+  const ofScreen = timers();
+  const { styleOf } = await show(context);
+  expect(timers()).toBe(2 * ofScreen);
+  expect(context.listeners.focus.size + context.listeners.blur.size).toBe(0);
+  const idle = (await styleOf("Idle"))!;
+  expect(idle.text).toStartWith("\u25cc Idle");
+  // Drawn again with the other labels' color.
+  context.setStore("active", "main", true);
+  expect((await styleOf("working"))!.fg.toInts()).toEqual(idle.fg.toInts());
 });
 
 test("shows the reply, the tools and the files", async () => {
