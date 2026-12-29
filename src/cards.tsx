@@ -282,10 +282,10 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
     // Cache reads come after the total because they are not part of it.
     return [
       { icon: "\u2191", label: "input", value: input, color: feedback.info.base },
-      { icon: "\u2193", label: "output", value: output, color: feedback.error.base },
+      { icon: "\u2193", label: "output", value: output, color: context.theme.hue.accent[500] },
       { icon: "\u25c6", label: "cache write", value: cacheWrite, color: feedback.warning.base },
       { icon: "\u03a3", label: "total", value: newTokens(totals()), color: base },
-      { icon: "\u25c7", label: "cache read", value: cacheRead, color: context.theme.hue.accent[500] },
+      { icon: "\u25c7", label: "cache read", value: cacheRead, color: labelColor(context.theme) },
     ];
   });
 
@@ -326,7 +326,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
           <Row
             left={<text fg={labelColor(context.theme)}>{current().estimated ? "$ list price" : "$ cost"}</text>}
             right={
-              <text fg={context.theme.text.feedback.success.base}>
+              <text fg={context.theme.text.base}>
                 <b>{`${current().isPartial ? "\u2265 " : current().estimated ? "\u2248 " : ""}${formatDollars(current().dollars)}`}</b>
               </text>
             }
@@ -334,7 +334,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
         )}
       </Show>
       <Show when={replies().length > 1}>
-        <text fg={context.theme.text.feedback.error.base}>{sparkline(replies(), WIDTH)}</text>
+        <text fg={context.theme.hue.accent[500]}>{sparkline(replies(), WIDTH)}</text>
         <text fg={labelColor(context.theme)}>output per reply</text>
       </Show>
     </Card>

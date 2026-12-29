@@ -74,6 +74,23 @@ describe("Session", () => {
     expect((await agent.rows()).at(-1)).toMatch(/cache read/);
   });
 
+  test("red is only for what goes wrong", async () => {
+    const context = createContext();
+    const reply = { type: "assistant", tokens: tokens(0, 10), time: { created: 0 } };
+    context.addSession({ id: "main", tokens: tokens(1, 2, 3, 4), messages: [reply, reply] });
+    const { screen, styleOf } = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} />);
+    const colorOf = async (words: string) => (await styleOf(words))!.fg.toInts();
+    const { text, hue } = THEME;
+    expect(await colorOf("\u2193")).toEqual(hue.accent[500].toInts());
+    expect(await colorOf("\u2588")).toEqual(hue.accent[500].toInts());
+    expect(await colorOf("\u25c7")).toEqual(await colorOf("cache read"));
+    expect(await colorOf("$0.00")).toEqual(text.base.toInts());
+    expect((await styleOf("$0.00"))!.attributes & 1).toBe(1);
+    const used = screen.captureSpans().lines.flatMap((line) => line.spans.map((span) => span.fg.toInts().join()));
+    expect(used).not.toContain(text.feedback.error.base.toInts().join());
+    expect(used).not.toContain(text.feedback.success.base.toInts().join());
+  });
+
   test("draws the replies once there are two", async () => {
     const context = createContext();
     const reply = (output: number) => ({ type: "assistant", tokens: tokens(0, output), time: { created: 0 } });

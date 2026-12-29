@@ -146,7 +146,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
 
   function toolLine(tool: ToolCall): Pick<Line, "icon" | "tone" | "text" | "path"> {
     const path = pathOf(tool);
-    if (path && tool.name !== "read") return { icon: "\u270e", tone: "error", text: relative(path), path: true };
+    if (path && tool.name !== "read") return { icon: "\u270e", tone: "info", text: relative(path), path: true };
     const target = path ? relative(path) : targetOf(tool);
     return { icon: "\u25b8", tone: "info", text: `${tool.name} ${target}`.trim() };
   }

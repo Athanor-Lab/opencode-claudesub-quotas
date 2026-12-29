@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import type { OpenCodeEvent } from "@opencode/client";
 import { describe, expect, test } from "bun:test";
-import { createContext, draw, tokens, watchTimers, type PretendedContext } from "./test-sidebar.js";
+import { createContext, draw, THEME, tokens, watchTimers, type PretendedContext } from "./test-sidebar.js";
 import { ActivityCard } from "./activity-card.js";
 import { createActivityTracker } from "./activity.js";
 
@@ -67,6 +67,16 @@ test("shows a subagent, which opens on click", async () => {
   expect(texts[1]).toMatch(/^  general \u00b7 done +12 tok$/);
   await screen.mockMouse.click(6, 1);
   expect(context.opened).toEqual([{ type: "session", sessionID: "child" }]);
+});
+
+test("writing a file isn't an error", async () => {
+  const context = createContext();
+  context.addSession({ id: "main", running: true });
+  const { styleOf } = await show(context, [
+    ["session.tool.input.started", { id: "a", name: "write" }],
+    ["session.tool.called", { id: "a", input: { path: "/project/a.txt", content: "" } }],
+  ]);
+  expect((await styleOf("\u270e"))!.fg.toInts()).toEqual(THEME.text.feedback.info.base.toInts());
 });
 
 test.each(["\u65e5\u672c\u8a9e\u306e\u8a71".repeat(8), "\u{1f469}\u200d\u{1f4bb}".repeat(30), "e\u0301".repeat(70)])(
