@@ -186,8 +186,8 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   }
 
   function fit(line: Line): string {
-    // The icon and a space come first.
-    const width = roomBeside(line.right, WIDTH) - 2;
+    // The icon and a space come first. A second space keeps "sleep 20" apart from "8K tok".
+    const width = roomBeside(line.right, WIDTH) - 2 - (line.right ? 1 : 0);
     return line.path ? truncateStart(line.text, width) : truncateEnd(line.text, width);
   }
 
