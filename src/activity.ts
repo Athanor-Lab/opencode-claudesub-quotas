@@ -2,7 +2,8 @@ import type { OpenCodeEvent } from "@opencode/client";
 
 const CHARS_PER_TOKEN = 4;
 const SAMPLE_MS = 500;
-const MAX_SAMPLES = 40;
+/** How many samples the card draws. Older ones are dropped. */
+export const SPEED_SAMPLES = 18;
 const MAX_FILES = 3;
 /** Enough of a streamed input to find the file path, which comes first. */
 const MAX_RAW = 2_000;
@@ -166,7 +167,7 @@ function sample(activity: SessionActivity, chars: number, nowMs: number): void {
   const slot = Math.floor(nowMs / SAMPLE_MS);
   const last = activity.samples.at(-1);
   if (last?.slot === slot) last.chars += chars;
-  else activity.samples = [...activity.samples, { slot, chars }].slice(-MAX_SAMPLES);
+  else activity.samples = [...activity.samples, { slot, chars }].slice(-SPEED_SAMPLES);
 }
 
 /** Characters written in each of the last `count` half seconds. */

@@ -1,17 +1,15 @@
 /** @jsxImportSource @opentui/solid */
 import { usePlugin } from "@opencode/plugin/tui";
 import { createEffect, createMemo, createSignal, Index, onCleanup, Show } from "solid-js";
-import { estimateTokens, pathOf, speedOf, targetOf, type ActivityTracker, type ToolCall } from "./activity.js";
+import { estimateTokens, pathOf, SPEED_SAMPLES, speedOf, targetOf, type ActivityTracker, type ToolCall } from "./activity.js";
 import { Card, labelColor, roomBeside, Row, WIDTH } from "./cards.js";
 import { descendants } from "./family.js";
 import { formatElapsed, formatTokens, truncateEnd, truncateStart } from "./format.js";
-import { sparkline, spinner } from "./graphics.js";
+import { FRAME_MS, sparkline, spinner } from "./graphics.js";
 import { createRoundReader, lastRound } from "./round.js";
 import { newTokens, sumTokens } from "./session.js";
 
-const FRAME_MS = 125;
 const MAX_TOOLS = 3;
-const SPEED_WIDTH = 18;
 
 type Tone = "info" | "warning" | "success" | "error" | "label";
 
@@ -66,7 +64,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
 
     if (isRunning(props.sessionID)) {
       const tools = activity?.tools.filter((tool) => tool.name !== "subagent") ?? [];
-      const speed = activity ? sparkline(speedOf(activity, SPEED_WIDTH, time), SPEED_WIDTH) : "";
+      const speed = activity ? sparkline(speedOf(activity, SPEED_SAMPLES, time), SPEED_SAMPLES) : "";
       for (const tool of tools.slice(0, MAX_TOOLS)) {
         const elapsed = `${spinner(time)} ${formatElapsed(time - tool.sinceMs)}`;
         result.push({ ...toolLine(tool), right: elapsed, rightTone: "info" });

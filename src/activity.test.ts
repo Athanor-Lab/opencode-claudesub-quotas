@@ -1,6 +1,6 @@
 import type { OpenCodeEvent } from "@opencode/client";
 import { expect, test } from "bun:test";
-import { createActivityTracker, createReplyWatcher, pathOf, speedOf, targetOf } from "./activity.js";
+import { createActivityTracker, createReplyWatcher, pathOf, SPEED_SAMPLES, speedOf, targetOf } from "./activity.js";
 import { formatElapsed, truncateEnd, truncateStart } from "./format.js";
 
 const S = "ses_1";
@@ -121,4 +121,17 @@ test("cuts names by their columns, and never inside a character", () => {
   expect(truncateStart(accents, 3)).toBe("\u2026e\u0301e\u0301");
   expect([truncateEnd("name", 1), truncateEnd("name", 0), truncateStart("name", -3)]).toEqual(["\u2026", "", ""]);
   expect(truncateEnd("two\nlines\there", 20)).toBe("two lines here");
+});
+
+test("keeps as many samples of the speed as the card draws", () => {
+  const tracker = createActivityTracker();
+  const HALF_SECOND = 500;
+  for (let slot = 0; slot < 60; slot++) {
+    const event = { type: "session.text.delta", data: { sessionID: "main", delta: "x".repeat(slot + 1) } };
+    tracker.handle(event as unknown as OpenCodeEvent, slot * HALF_SECOND);
+  }
+  const activity = tracker.get("main")!;
+  expect(activity.samples).toHaveLength(SPEED_SAMPLES);
+  const speed = speedOf(activity, SPEED_SAMPLES, 59 * HALF_SECOND);
+  expect([speed[0], speed.at(-1)]).toEqual([60 - SPEED_SAMPLES + 1, 60]);
 });
