@@ -22,9 +22,9 @@ describe("parseUsage", () => {
         },
       ],
     });
-    expect(rows?.map((row) => [row.label, row.percent, row.severity])).toEqual([
-      ["Weekly \u00b7 all models", 77, "warning"],
-      ["Weekly \u00b7 Fable", 0, "normal"],
+    expect(rows?.map((row) => [row.label, row.percent, row.severity, row.isSingleModel])).toEqual([
+      ["Weekly \u00b7 all models", 77, "warning", undefined],
+      ["Weekly \u00b7 Fable", 0, "normal", true],
     ]);
   });
 
@@ -66,6 +66,7 @@ describe("parseUsage", () => {
     const bucket = { utilization: 1, resets_at: RESET };
     const buckets = parseUsage({ five_hour: bucket, seven_day_opus: bucket });
     expect(buckets?.map((row) => row.windowMs)).toEqual([5 * hour, 7 * 24 * hour]);
+    expect(buckets?.map((row) => row.isSingleModel)).toEqual([undefined, true]);
   });
 
   test("rejects responses without a known limit", () => {

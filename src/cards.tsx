@@ -22,14 +22,13 @@ import { planStyle, plasmaColor, type RGB } from "./plasma.js";
 import { costOf, newTokens, sumTokens, type Prices } from "./session.js";
 import type { QuotaRow, QuotaState } from "./types.js";
 
-// The sidebar is 38 columns wide inside its padding. The card's border and padding take 4.
-const WIDTH = 34;
+// The sidebar is 38 columns wide inside its padding. Its scrolling part keeps one for the
+// scrollbar, and the cards at the bottom do the same to line up. Border and padding take 4.
+export const WIDTH = 33;
 const RECENT_MS = 10 * 60_000;
 /** From when the title tells the age of the numbers. */
 const OLD_MS = 5 * 60_000;
 const PLASMA_FRAME_MS = 100;
-// The scrolling part of the sidebar keeps one more column for its scrollbar.
-export const SCROLL_WIDTH = WIDTH - 1;
 
 export function Card(props: { title: string; children: JSX.Element }) {
   const context = usePlugin();
@@ -41,6 +40,7 @@ export function Card(props: { title: string; children: JSX.Element }) {
       borderStyle="rounded"
       borderColor={borderColor()}
       title={` ${props.title} `}
+      width={WIDTH + 4}
       flexDirection="column"
       paddingLeft={1}
       paddingRight={1}
@@ -210,7 +210,7 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
                 </text>
               }
             />
-            <Show when={row.percent !== null}>
+            <Show when={row.percent !== null && !(row.isSingleModel && row.percent === 0)}>
               <LimitBar percent={row.percent!} pace={paceCell(row.resetsAt, row.windowMs, props.now, WIDTH)} />
             </Show>
           </box>
@@ -296,7 +296,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
           <Row
             left={
               <text fg={context.theme.text.base}>
-                <b>{fitLeft(current().name, effort(current().effort).join(""), SCROLL_WIDTH)}</b>
+                <b>{fitLeft(current().name, effort(current().effort).join(""), WIDTH)}</b>
               </text>
             }
             right={
@@ -334,7 +334,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
         )}
       </Show>
       <Show when={replies().length > 1}>
-        <text fg={context.theme.text.feedback.error.base}>{sparkline(replies(), SCROLL_WIDTH)}</text>
+        <text fg={context.theme.text.feedback.error.base}>{sparkline(replies(), WIDTH)}</text>
         <text fg={labelColor(context.theme)}>output per reply</text>
       </Show>
     </Card>

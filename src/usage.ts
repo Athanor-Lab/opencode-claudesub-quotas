@@ -71,9 +71,10 @@ function fromBucket(key: string, label: string, bucket: unknown): QuotaRow | nul
   };
 }
 
-function windowOf(label: string, isWeekly: boolean): Pick<QuotaRow, "windowMs"> {
+function windowOf(label: string, isWeekly: boolean): Pick<QuotaRow, "windowMs" | "isSingleModel"> {
   if (label === FIVE_HOUR) return { windowMs: 5 * HOUR_MS };
-  return isWeekly ? { windowMs: WEEK_MS } : {};
+  if (!isWeekly) return {};
+  return label === WEEKLY_ALL ? { windowMs: WEEK_MS } : { windowMs: WEEK_MS, isSingleModel: true };
 }
 
 function labelOf(kind: string, group: unknown, scope: unknown): string {

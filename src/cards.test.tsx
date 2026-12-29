@@ -119,7 +119,7 @@ test.each(LONG_NAMES)("a long name stays on its row: %s", async (name) => {
 
 test("a long error stays on its row", async () => {
   const card = await drawPlan({ name: "Vercel AI Gateway", plan: null, rows: [], fetchedAtMs: null, error: "format" });
-  expect(await card.rows()).toEqual(["Unknown response from Vercel AI G\u2026"]);
+  expect(await card.rows()).toEqual(["Unknown response from Vercel AI \u2026"]);
 });
 
 describe("plan", () => {
@@ -149,8 +149,8 @@ describe("plan", () => {
     const unused = { ...row("Unused", 10, after(1.25 * HOUR)), windowMs };
     const card = await drawPlan({ plan: null, rows: [used, unused, row("Unknown", 50, after(HOUR))] });
     const texts = await card.rows();
-    expect(texts[1]!.indexOf("\u2502")).toBe(17);
-    expect(texts[3]!.indexOf("\u2502")).toBe(25);
+    expect(texts[1]!.indexOf("\u2502")).toBe(16);
+    expect(texts[3]!.indexOf("\u2502")).toBe(24);
     expect(texts[5]).not.toContain("\u2502");
     // The line at the sides of the card is the same character.
     const mark = (line: number) =>
@@ -163,6 +163,24 @@ describe("plan", () => {
     expect(mark(2).bg.toInts()).not.toEqual(bg.toInts());
   });
 
+  test("is as wide as the cards above it", async () => {
+    const context = createContext();
+    context.addSession({ id: "main" });
+    const session = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} />);
+    const widthOf = (rows: string[]) => Bun.stringWidth(rows[0]!);
+    const planRows = await (await drawPlan()).rows();
+    expect(widthOf(planRows)).toBe(widthOf(await session.rows()));
+    expect(planRows[3]!.trimEnd()).toHaveLength(33);
+  });
+
+  test("leaves out the bar of a single model that wasn't used", async () => {
+    const model = (percent: number) => ({ ...row("Weekly \u00b7 Fable", percent), isSingleModel: true });
+    const lineCount = async (...rows: QuotaRow[]) => (await (await drawPlan({ plan: null, rows })).rows()).length;
+    expect(await lineCount(model(0))).toBe(1);
+    expect(await lineCount(model(0.3))).toBe(2);
+    expect(await lineCount(row("5-hour limit", 0), row("Weekly \u00b7 all models", 0), model(0))).toBe(5);
+  });
+
   test("its title says how old the numbers are, after five minutes", async () => {
     const titleAt = async (minutes: number, name = "Claude") =>
       (await drawPlan({ name, fetchedAtMs: NOW - minutes * 60_000 })).title();
@@ -170,7 +188,7 @@ describe("plan", () => {
     expect(await titleAt(5)).toBe("Claude plan");
     expect(await titleAt(14.5)).toBe("Claude plan \u00b7 14m ago");
     expect(await titleAt(130)).toBe("Claude plan \u00b7 2h 10m ago");
-    expect(await titleAt(14, "A provider with quite a long name")).toBe("A provider with quite\u2026 \u00b7 14m ago");
+    expect(await titleAt(14, "A provider with quite a long name")).toBe("A provider with quit\u2026 \u00b7 14m ago");
     expect(await (await drawPlan({ fetchedAtMs: null, error: "network" })).title()).toBe("Claude plan");
   });
 

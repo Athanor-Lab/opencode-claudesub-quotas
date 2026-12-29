@@ -11,6 +11,8 @@ export interface QuotaRow {
   resetsAt: string | null;
   /** How long the limit's window is, when the service has a fixed one. */
   windowMs?: number;
+  /** Counts one model only, so it has no bar while that model isn't used. */
+  isSingleModel?: boolean;
   severity: Severity;
 }
 
