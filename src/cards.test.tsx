@@ -156,12 +156,22 @@ describe("plan", () => {
     const mark = (line: number) =>
       card.screen.captureSpans().lines[line]!.spans.filter((span) => span.text === "\u2502")[1]!;
     expect(mark(2).fg.toInts()).toEqual(THEME.text.base.toInts());
-    const { fg, bg } = card.screen.captureSpans().lines[2]!.spans.find((span) => span.text.startsWith("\u2588"))!;
+    const { bg } = card.screen.captureSpans().lines[2]!.spans.find((span) => span.text.startsWith("\u2588"))!;
     expect(mark(2).bg.toInts()[3]).toBe(255);
     expect(mark(2).bg.toInts()).not.toEqual(mark(4).bg.toInts());
     expect(mark(4).bg.toInts()).toEqual(bg.toInts());
     expect(mark(2).bg.toInts()).not.toEqual(bg.toInts());
-    expect(fg).toBeDefined();
+  });
+
+  test("its title says how old the numbers are, after five minutes", async () => {
+    const titleAt = async (minutes: number, name = "Claude") =>
+      (await drawPlan({ name, fetchedAtMs: NOW - minutes * 60_000 })).title();
+    expect(await titleAt(4.9)).toBe("Claude plan");
+    expect(await titleAt(5)).toBe("Claude plan");
+    expect(await titleAt(14.5)).toBe("Claude plan \u00b7 14m ago");
+    expect(await titleAt(130)).toBe("Claude plan \u00b7 2h 10m ago");
+    expect(await titleAt(14, "A provider with quite a long name")).toBe("A provider with quite\u2026 \u00b7 14m ago");
+    expect(await (await drawPlan({ fetchedAtMs: null, error: "network" })).title()).toBe("Claude plan");
   });
 
   test("limits that reset together share one line", async () => {

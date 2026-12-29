@@ -14,6 +14,7 @@ import {
   formatTokens,
   formatResetCountdown,
   formatResetDay,
+  formatSpan,
   truncateEnd,
 } from "./format.js";
 import { barCells, EMPTY, effortDots, FULL, PACE, paceCell, ROUND_END, ROUND_START, sparkline } from "./graphics.js";
@@ -24,6 +25,8 @@ import type { QuotaRow, QuotaState } from "./types.js";
 // The sidebar is 38 columns wide inside its padding. The card's border and padding take 4.
 const WIDTH = 34;
 const RECENT_MS = 10 * 60_000;
+/** From when the title tells the age of the numbers. */
+const OLD_MS = 5 * 60_000;
 const PLASMA_FRAME_MS = 100;
 // The scrolling part of the sidebar keeps one more column for its scrollbar.
 export const SCROLL_WIDTH = WIDTH - 1;
@@ -160,6 +163,13 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
     if (row.severity === "critical") return feedback.error.base;
     return row.severity === "warning" ? feedback.warning.base : base;
   };
+  const title = () => {
+    const { name, fetchedAtMs } = props.state;
+    const ageMs = fetchedAtMs === null ? 0 : props.now - fetchedAtMs;
+    const age = ageMs > OLD_MS ? ` \u00b7 ${formatSpan(ageMs)} ago` : "";
+    // The border keeps a space and a line on each side of the title.
+    return truncateEnd(name === "Claude" ? "Claude plan" : name, WIDTH - 2 - columnsOf(age)) + age;
+  };
   // Limits that reset together share one line at the bottom.
   const sharedReset = createMemo(() => {
     const [first, ...others] = props.state.rows.filter((row) => row.percent !== null);
@@ -176,7 +186,7 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
     return reason === "rate_limited" && recent ? null : reason;
   });
   return (
-    <Card title={props.state.name === "Claude" ? "Claude plan" : props.state.name}>
+    <Card title={title()}>
       <Show when={props.state.plan}>
         {(plan) => (
           <box paddingBottom={1}>

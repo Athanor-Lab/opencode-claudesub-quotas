@@ -72,7 +72,7 @@ export function formatResetCountdown(resetsAt: string | null, nowMs: number): st
 }
 
 /** The two biggest units of a duration, rounded down, without the ones at zero. */
-function formatSpan(ms: number): string {
+export function formatSpan(ms: number): string {
   const minutes = Math.max(1, Math.floor(ms / 60_000));
   const hours = Math.floor(minutes / 60);
   const [big, small] =
