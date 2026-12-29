@@ -7,6 +7,9 @@ type Json = Record<string, unknown>;
 const FIVE_HOUR = "5-hour limit";
 const WEEKLY_ALL = "Weekly \u00b7 all models";
 
+const HOUR_MS = 3_600_000;
+const WEEK_MS = 7 * 24 * HOUR_MS;
+
 /** Per-window fields, used when the response has no `limits` entry for them. */
 const BUCKETS: ReadonlyArray<readonly [key: string, label: string]> = [
   ["five_hour", FIVE_HOUR],
@@ -51,6 +54,7 @@ function fromLimit(limit: unknown): QuotaRow | null {
     label,
     percent: clampPercent(percent),
     resetsAt: text(limit["resets_at"]),
+    ...windowOf(label, limit["group"] === "weekly" || limit["kind"] === "weekly_all"),
     severity: isSeverity(limit["severity"]) ? limit["severity"] : severityOf(percent),
   };
 }
@@ -62,8 +66,15 @@ function fromBucket(key: string, label: string, bucket: unknown): QuotaRow | nul
     label,
     percent: clampPercent(bucket["utilization"]),
     resetsAt: text(bucket["resets_at"]),
+    ...windowOf(label, key.startsWith("seven_day")),
     severity: severityOf(bucket["utilization"]),
   };
+}
+
+function windowOf(label: string, isWeekly: boolean): Pick<QuotaRow, "windowMs" | "isSingleModel"> {
+  if (label === FIVE_HOUR) return { windowMs: 5 * HOUR_MS };
+  if (!isWeekly) return {};
+  return label === WEEKLY_ALL ? { windowMs: WEEK_MS } : { windowMs: WEEK_MS, isSingleModel: true };
 }
 
 function labelOf(kind: string, group: unknown, scope: unknown): string {

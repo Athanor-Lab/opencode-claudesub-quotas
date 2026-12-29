@@ -1,3 +1,19 @@
+/** The server part's RPC, also named by windows that can't load its definition. */
+export const RPC_ID = "opencode-claudesub-quotas";
+
+/** The provider that signs in through Claude Code. Its limits come with Claude Code's own login. */
+export const CLAUDE_ID = "claude-agent";
+
+/** The event the server part sends when a setting changes. */
+export const SETTINGS_EVENT = `rpc.${RPC_ID}.settings`;
+
+export interface Settings {
+  /** Writes tokens with all their digits, "524,454", and not as "524K". */
+  fullTokens: boolean;
+}
+
+export const DEFAULT_SETTINGS: Settings = { fullTokens: false };
+
 export type Severity = "normal" | "warning" | "critical";
 
 /** One limit or balance, ready to render. */
@@ -9,6 +25,10 @@ export interface QuotaRow {
   /** Shown in place of the percentage. */
   amount?: Amount;
   resetsAt: string | null;
+  /** How long the limit's window is, when the service has a fixed one. */
+  windowMs?: number;
+  /** Counts one model only, so it has no bar while that model isn't used. */
+  isSingleModel?: boolean;
   severity: Severity;
 }
 
@@ -22,7 +42,10 @@ export type QuotaError =
   | "no_credentials"
   | "expired"
   | "rate_limited"
+  /** No answer arrived. */
   | "network"
+  /** The service answered with this HTTP status. */
+  | `http_${number}`
   | "format"
   /** The part of the plugin that runs in the server isn't there. */
   | "no_server";
@@ -39,5 +62,4 @@ export interface QuotaState {
 }
 
 export type FetchResult =
-  | { ok: true; rows: QuotaRow[]; plan: string | null }
-  | { ok: false; error: QuotaError; retryAfterMs?: number };
+  { ok: true; rows: QuotaRow[]; plan: string | null } | { ok: false; error: QuotaError; retryAfterMs?: number };

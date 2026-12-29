@@ -1,15 +1,26 @@
 /** @jsxImportSource @opentui/solid */
 import { usePlugin } from "@opencode/plugin/tui";
-import { createMemo, createSignal, Index, onCleanup, Show } from "solid-js";
-import { estimateTokens, pathOf, speedOf, targetOf, type ActivityTracker, type ToolCall } from "./activity.js";
-import { Card, labelColor, Row, SCROLL_WIDTH } from "./cards.js";
-import { formatElapsed, formatNumber, truncateEnd, truncateStart } from "./format.js";
-import { sparkline, spinner } from "./graphics.js";
+import { createEffect, createMemo, createSignal, Index, onCleanup, Show } from "solid-js";
+import {
+  agentState,
+  estimateTokens,
+  pathOf,
+  SPEED_SAMPLES,
+  speedOf,
+  targetOf,
+  type ActivityTracker,
+  type ToolCall,
+} from "./activity.js";
+import { Card, FlowingText, labelColor, rgb, roomBeside, Row, WIDTH } from "./cards.js";
+import { truncateEnd, truncateStart } from "./columns.js";
+import { descendants } from "./family.js";
+import { formatElapsed, formatTokens } from "./format.js";
+import { FRAME_MS, sparkline, spinner } from "./graphics.js";
+import { lastRound } from "./round.js";
+import { createRoundReader } from "./round-reader.js";
 import { newTokens, sumTokens } from "./session.js";
 
-const FRAME_MS = 125;
 const MAX_TOOLS = 3;
-const SPEED_WIDTH = 18;
 
 type Tone = "info" | "warning" | "success" | "error" | "label";
 
@@ -26,7 +37,7 @@ interface Line {
 }
 
 /** Shows what the session and its subagents are doing, live. */
-export function ActivityCard(props: { sessionID: string; tracker: ActivityTracker }) {
+export function ActivityCard(props: { sessionID: string; tracker: ActivityTracker; fullTokens: boolean }) {
   const context = usePlugin();
   const { session: sessions } = context.data;
   const [now, setNow] = createSignal(Date.now());
@@ -34,31 +45,28 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
 
   // Turns are not enough: a background agent that finishes starts a new one.
   const lastPromptMs = createMemo(
-    () => sessions.message.list(props.sessionID).findLast((message) => message.type === "user")?.time.created ?? Infinity,
+    () =>
+      sessions.message.list(props.sessionID).findLast((message) => message.type === "user")?.time.created ?? Infinity,
   );
+  const tokensOf = createRoundReader(sessions.message, context.client.message);
   const isRunning = (id: string) => sessions.status(id) === "running";
-  const agents = createMemo(() => {
-    now();
-    return descendants(props.sessionID);
+  const agents = createMemo(() => descendants(sessions, props.sessionID));
+
+  // Redraws only while something works, plus once more to show how it ended.
+  const isWorking = createMemo(() => [props.sessionID, ...agents()].some(isRunning));
+  let timer: Timer | undefined;
+  createEffect(() => {
+    if (!isWorking()) return;
+    timer ??= setInterval(() => {
+      setNow(Date.now());
+      if (!isWorking()) stopTimer();
+    }, FRAME_MS);
   });
-
-  // Redraws only while something runs, plus once more to show how it ended.
-  let wasRunning = true;
-  const timer = setInterval(() => {
-    const running = isRunning(props.sessionID) || descendants(props.sessionID).some(isRunning);
-    if (running || wasRunning) setNow(Date.now());
-    wasRunning = running;
-  }, FRAME_MS);
-  onCleanup(() => clearInterval(timer));
-
-  function descendants(rootID: string): string[] {
-    const family = sessions.family(rootID);
-    const below = (id: string): boolean => {
-      const parentID = sessions.get(id)?.parentID;
-      return parentID !== undefined && (parentID === rootID || (family.includes(parentID) && below(parentID)));
-    };
-    return family.filter((id) => id !== rootID && below(id));
+  function stopTimer() {
+    clearInterval(timer);
+    timer = undefined;
   }
+  onCleanup(stopTimer);
 
   const lines = createMemo(() => [...sessionLines(now()), ...agentLines(now())]);
 
@@ -68,7 +76,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
 
     if (isRunning(props.sessionID)) {
       const tools = activity?.tools.filter((tool) => tool.name !== "subagent") ?? [];
-      const speed = activity ? sparkline(speedOf(activity, SPEED_WIDTH, time), SPEED_WIDTH) : "";
+      const speed = activity ? sparkline(speedOf(activity, SPEED_SAMPLES, time), SPEED_SAMPLES) : "";
       for (const tool of tools.slice(0, MAX_TOOLS)) {
         const elapsed = `${spinner(time)} ${formatElapsed(time - tool.sinceMs)}`;
         result.push({ ...toolLine(tool), right: elapsed, rightTone: "info" });
@@ -95,7 +103,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
         icon: file.failed ? "\u2717" : "\u2713",
         tone: file.failed ? "error" : "success",
         text: relative(file.path),
-        right: `~${formatNumber(file.tokens)} tok`,
+        right: `~${formatTokens(file.tokens, props.fullTokens)} tok`,
         rightTone: "label",
         path: true,
       });
@@ -104,35 +112,40 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   }
 
   function agentLines(time: number): Line[] {
-    const shown = agents().filter((id) => {
-      const times = sessions.get(id)?.time;
-      return isRunning(id) || (times !== undefined && (times.idle ?? times.updated) >= lastPromptMs());
-    });
-    const ordered = [...shown.filter(isRunning), ...shown.filter((id) => !isRunning(id)).reverse()];
-
-    return ordered.flatMap((id): Line[] => {
+    const shown = agents().flatMap((id) => {
       const session = sessions.get(id);
-      if (!session) return [];
-      const running = isRunning(id);
-      const { busy, idle, created, updated } = session.time;
-      const elapsed = formatElapsed((running ? time : (idle ?? updated)) - (busy ?? created));
-      const failed = session.outcome === "failed" || session.outcome === "interrupted";
-      const tokens = newTokens(sumTokens([{ modelName: "", tokens: session.tokens, cost: 0 }]));
+      const state =
+        session && agentState(session, isRunning(id), descendants(sessions, id).some(isRunning), lastPromptMs());
+      return state ? [{ id, session, state }] : [];
+    });
+    const ordered = [
+      ...shown.filter((agent) => agent.state !== "failed"),
+      ...shown.filter((agent) => agent.state === "failed").reverse(),
+    ];
+
+    return ordered.flatMap(({ id, session, state }): Line[] => {
+      const failed = state === "failed";
+      const round = lastRound(session.time, props.tracker.get(id), failed ? null : time);
+      const elapsed = formatElapsed(round.endMs - round.startMs);
+      const step = failed ? session.outcome : state === "waiting" ? state : currentStep(id);
+      const used = tokensOf(id, round);
+      const tokens = used && newTokens(sumTokens(used.map((tokens) => ({ tokens }))));
       return [
         {
           agentID: id,
           icon: "\u2699",
           tone: "warning",
           text: session.title ?? "subagent",
-          right: `${running ? spinner(time) : failed ? "\u2717" : "\u2713"} ${elapsed}`,
-          rightTone: running ? "info" : failed ? "error" : "success",
+          right: `${failed ? "\u2717" : spinner(time)} ${elapsed}`,
+          rightTone: failed ? "error" : "info",
         },
         {
           agentID: id,
           icon: " ",
           tone: "label",
-          text: [session.agent, running ? currentStep(id) : failed ? session.outcome : "done"].filter(Boolean).join(" \u00b7 "),
-          right: `${formatNumber(tokens)} tok`,
+          text: [session.agent, step].filter(Boolean).join(" \u00b7 "),
+          // A step tells its tokens when it ends, so at first they aren't known either.
+          right: tokens ? `${formatTokens(tokens, props.fullTokens)} tok` : "",
           rightTone: "label",
         },
       ];
@@ -147,18 +160,20 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
 
   function toolLine(tool: ToolCall): Pick<Line, "icon" | "tone" | "text" | "path"> {
     const path = pathOf(tool);
-    if (path && tool.name !== "read") return { icon: "\u270e", tone: "error", text: relative(path), path: true };
+    if (path && tool.name !== "read") return { icon: "\u270e", tone: "info", text: relative(path), path: true };
     const target = path ? relative(path) : targetOf(tool);
     return { icon: "\u25b8", tone: "info", text: `${tool.name} ${target}`.trim() };
   }
 
   function relative(path: string): string {
     const directory = sessions.get(props.sessionID)?.location.directory;
-    return directory && path.startsWith(`${directory}/`) ? path.slice(directory.length + 1) : context.ui.format.path(path);
+    return directory && path.startsWith(`${directory}/`)
+      ? path.slice(directory.length + 1)
+      : context.ui.format.path(path);
   }
 
   function speedLine(speed: string, chars: number): Line {
-    const tokens = `~${formatNumber(estimateTokens(chars))} tok`;
+    const tokens = `~${formatTokens(estimateTokens(chars), props.fullTokens)} tok`;
     return { icon: " ", tone: "label", text: speed, right: tokens, rightTone: "label" };
   }
 
@@ -171,7 +186,8 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   }
 
   function fit(line: Line): string {
-    const width = SCROLL_WIDTH - 2 - (line.right ? line.right.length + 1 : 0);
+    // The icon and a space come first.
+    const width = roomBeside(line.right, WIDTH) - 2;
     return line.path ? truncateStart(line.text, width) : truncateEnd(line.text, width);
   }
 
@@ -182,32 +198,40 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   }
 
   return (
-    <Show when={lines().length > 0}>
-      <Card title="Activity">
-        <Index each={lines()}>
-          {(line) => {
-            const hovered = () => line().agentID !== undefined && line().agentID === hoveredID();
-            return (
-              <box
-                backgroundColor={hovered() ? context.theme.background.raised.max : "transparent"}
-                onMouseOver={() => setHoveredID(line().agentID)}
-                onMouseOut={() => setHoveredID(undefined)}
-                onMouseUp={() => open(line().agentID)}
-              >
-                <Row
-                  left={
-                    <text fg={hovered() ? context.theme.text.base : labelColor(context.theme)}>
-                      <span style={{ fg: color(line().tone) }}>{line().icon}</span>
-                      {` ${fit(line())}`}
-                    </text>
-                  }
-                  right={<text fg={color(line().rightTone)}>{line().right}</text>}
-                />
-              </box>
-            );
-          }}
-        </Index>
-      </Card>
-    </Show>
+    <Card title="Activity">
+      <Show when={!isWorking()}>
+        <IdleRow />
+      </Show>
+      <Index each={lines()}>
+        {(line) => {
+          const hovered = () => line().agentID !== undefined && line().agentID === hoveredID();
+          return (
+            <box
+              backgroundColor={hovered() ? context.theme.background.raised.max : "transparent"}
+              onMouseOver={() => setHoveredID(line().agentID)}
+              onMouseOut={() => setHoveredID(undefined)}
+              onMouseUp={() => open(line().agentID)}
+            >
+              <Row
+                left={
+                  <text fg={hovered() ? context.theme.text.base : labelColor(context.theme)}>
+                    <span style={{ fg: color(line().tone) }}>{line().icon}</span>
+                    {` ${fit(line())}`}
+                  </text>
+                }
+                right={<text fg={color(line().rightTone)}>{line().right}</text>}
+              />
+            </box>
+          );
+        }}
+      </Index>
+    </Card>
   );
+}
+
+/** Nothing works, so nothing spins: only the word's colors flow, like the plan's name. */
+function IdleRow() {
+  const context = usePlugin();
+  const label = () => rgb(labelColor(context.theme));
+  return <FlowingText text={"\u25cc Idle"} palette={[label(), label(), rgb(context.theme.text.base)]} />;
 }

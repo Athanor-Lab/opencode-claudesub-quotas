@@ -1,7 +1,16 @@
 import type { OpenCodeEvent } from "@opencode/client";
 import { expect, test } from "bun:test";
-import { createActivityTracker, createReplyWatcher, pathOf, speedOf, targetOf } from "./activity.js";
-import { formatElapsed, truncateEnd, truncateStart } from "./format.js";
+import {
+  agentState,
+  createActivityTracker,
+  createReplyWatcher,
+  pathOf,
+  SPEED_SAMPLES,
+  speedOf,
+  targetOf,
+} from "./activity.js";
+import { truncateEnd, truncateStart } from "./columns.js";
+import { formatElapsed } from "./format.js";
 
 const S = "ses_1";
 
@@ -16,7 +25,10 @@ function follow(...events: Array<[type: string, data?: object, atMs?: number]>) 
 test("a reply ends once per prompt, and subagents don't count", () => {
   const sessions: Record<string, { parentID?: string }> = { main: {}, agent: { parentID: "main" } };
   let prompt = "first";
-  const watch = createReplyWatcher((id) => sessions[id], () => prompt);
+  const watch = createReplyWatcher(
+    (id) => sessions[id],
+    () => prompt,
+  );
   const ends = (type: string, sessionID: string) => watch({ type, data: { sessionID } } as unknown as OpenCodeEvent);
 
   expect(ends("session.tool.success", "main")).toBe(false);
@@ -37,7 +49,11 @@ test("counts reasoning and reply while they stream", () => {
   ];
   expect(follow(...start).stream).toEqual({ kind: "reasoning", chars: 8, sinceMs: 0 });
   expect(follow(...start, ["session.reasoning.ended"]).stream).toBeNull();
-  expect(follow(...start, ["session.text.delta", { delta: "abc" }]).stream).toEqual({ kind: "reply", chars: 3, sinceMs: 0 });
+  expect(follow(...start, ["session.text.delta", { delta: "abc" }]).stream).toEqual({
+    kind: "reply",
+    chars: 3,
+    sinceMs: 0,
+  });
 });
 
 test("finds the file while its input is still streaming", () => {
@@ -93,4 +109,54 @@ test("formats times and long names", () => {
   expect([-5, 900, 61_000, 3_700_000].map(formatElapsed)).toEqual(["0s", "0s", "1m 01s", "1h 01m"]);
   expect(truncateStart("src/very/long.ts", 8)).toBe("\u2026long.ts");
   expect(truncateEnd("shell bun test", 8)).toBe("shell b\u2026");
+});
+
+test("a path with a broken escape is not known, and doesn't throw", () => {
+  const call = (raw: string) => pathOf({ id: "a", name: "write", input: null, raw, chars: raw.length, sinceMs: 0 });
+  expect(call(String.raw`{"path":"C:\users\nico.txt"`)).toBeNull();
+  expect(call(String.raw`{"path":"C:\\users\\nico.txt"`)).toBe(String.raw`C:\users\nico.txt`);
+});
+
+test("cuts names by their columns, and never inside a character", () => {
+  expect(truncateEnd("\u65e5\u672c\u8a9e\u306e\u8a71", 6)).toBe("\u65e5\u672c\u2026");
+  expect(truncateStart("\u65e5\u672c\u8a9e\u306e\u8a71", 6)).toBe("\u2026\u306e\u8a71");
+  const coder = "\u{1f469}\u200d\u{1f4bb}";
+  expect(truncateEnd(`fix ${coder}${coder}`, 7)).toBe(`fix ${coder}\u2026`);
+  expect(truncateEnd(`fix ${coder}${coder}`, 6)).toBe("fix \u2026");
+  expect(truncateStart(`${coder}${coder} fix`, 7)).toBe(`\u2026${coder} fix`);
+  const accents = "e\u0301".repeat(5);
+  expect(truncateEnd(accents, 5)).toBe(accents);
+  expect(truncateEnd(accents, 3)).toBe("e\u0301e\u0301\u2026");
+  expect(truncateStart(accents, 3)).toBe("\u2026e\u0301e\u0301");
+  expect([truncateEnd("name", 1), truncateEnd("name", 0), truncateStart("name", -3)]).toEqual(["\u2026", "", ""]);
+  expect(truncateEnd("two\nlines\there", 20)).toBe("two lines here");
+});
+
+test("keeps as many samples of the speed as the card draws", () => {
+  const tracker = createActivityTracker();
+  const HALF_SECOND = 500;
+  for (let slot = 0; slot < 60; slot++) {
+    const event = { type: "session.text.delta", data: { sessionID: "main", delta: "x".repeat(slot + 1) } };
+    tracker.handle(event as unknown as OpenCodeEvent, slot * HALF_SECOND);
+  }
+  const activity = tracker.get("main")!;
+  expect(activity.samples).toHaveLength(SPEED_SAMPLES);
+  const speed = speedOf(activity, SPEED_SAMPLES, 59 * HALF_SECOND);
+  expect([speed[0], speed.at(-1)]).toEqual([60 - SPEED_SAMPLES + 1, 60]);
+});
+
+test("a subagent leaves the card when it finishes, and one that failed stays until the next prompt", () => {
+  const agent = (outcome?: string) => ({ ...(outcome ? { outcome } : {}), time: { idle: 100, updated: 50 } });
+  expect(agentState(agent(), true, false, 0)).toBe("running");
+  expect(agentState(agent("succeeded"), false, false, 0)).toBeNull();
+  // Read from the server after a restart, without how it ended.
+  expect(agentState(agent(), false, false, 0)).toBeNull();
+  // Its own subagents still work, so it will go on.
+  expect(agentState(agent("succeeded"), false, true, 0)).toBe("waiting");
+  expect([agentState(agent("failed"), false, false, 90), agentState(agent("interrupted"), false, false, 90)]).toEqual([
+    "failed",
+    "failed",
+  ]);
+  expect(agentState(agent("failed"), false, false, 110)).toBeNull();
+  expect(agentState(agent("failed"), true, false, 110)).toBe("running");
 });

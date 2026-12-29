@@ -33,7 +33,7 @@ async function show(id: string, answers: Record<string, unknown>, credential = K
   const result = await fetchLimits(connectorOf(id)!, id, credential);
   if (!result.ok) return result.error;
   const rows = result.rows.map(({ label, percent, amount, resetsAt }) =>
-    [label, percent === null ? formatAmount(amount!).replace(",", ".") : `${Math.round(percent * 10) / 10}%`, resetsAt === SOON ? "reset" : ""].join(" ").trim(),
+    [label, percent === null ? formatAmount(amount!) : `${Math.round(percent * 10) / 10}%`, resetsAt === SOON ? "reset" : ""].join(" ").trim(),
   );
   return [...(result.plan ? [`plan ${result.plan}`] : []), ...rows];
 }
@@ -154,7 +154,7 @@ test("Cloudflare needs the account, and answers in cents", async () => {
 test("a refused key, an unknown answer and a broken service are told apart", async () => {
   expect(await show("deepseek", { balance: 401 })).toBe("expired");
   expect(await show("deepseek", { balance: { hello: 1 } })).toBe("format");
-  expect(await show("deepseek", { balance: 500 })).toBe("network");
+  expect(await show("deepseek", { balance: 500 })).toBe("http_500");
   expect(await show("deepseek", { balance: 429 })).toBe("rate_limited");
 });
 

@@ -5,10 +5,7 @@ import { dirname, join } from "node:path";
 import { fetchUsage } from "./api.js";
 import { connectorOf, fetchLimits } from "./providers/fetch.js";
 import type { Credential } from "./providers/types.js";
-import type { FetchResult, QuotaState } from "./types.js";
-
-/** The provider that signs in through Claude Code. Its limits come with Claude Code's own login. */
-export const CLAUDE_ID = "claude-agent";
+import { CLAUDE_ID, type FetchResult, type QuotaState } from "./types.js";
 
 const CACHE_FILE = join(homedir(), ".cache", "opencode-claudesub-quotas", "limits-v4.json");
 const RETRY_AFTER_ERROR_MS = 60_000;

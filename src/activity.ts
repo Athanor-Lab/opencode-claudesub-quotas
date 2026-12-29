@@ -2,7 +2,8 @@ import type { OpenCodeEvent } from "@opencode/client";
 
 const CHARS_PER_TOKEN = 4;
 const SAMPLE_MS = 500;
-const MAX_SAMPLES = 40;
+/** How many samples the card draws. Older ones are dropped. */
+export const SPEED_SAMPLES = 18;
 const MAX_FILES = 3;
 /** Enough of a streamed input to find the file path, which comes first. */
 const MAX_RAW = 2_000;
@@ -35,6 +36,9 @@ export interface SessionActivity {
   files: FileWrite[];
   /** When the model last did something visible. */
   lastEventMs: number;
+  /** When the last round started and ended, by the server's clock. Null when it wasn't seen. */
+  startedMs: number | null;
+  endedMs: number | null;
   samples: Array<{ slot: number; chars: number }>;
 }
 
@@ -138,6 +142,7 @@ export function createActivityTracker() {
         const activity = activityOf(event.data.sessionID, nowMs);
         activity.stream = null;
         activity.tools = [];
+        activity[event.type === "session.execution.started" ? "startedMs" : "endedMs"] = event.created ?? nowMs;
       }
     }
   }
@@ -155,14 +160,14 @@ export function createActivityTracker() {
 export type ActivityTracker = ReturnType<typeof createActivityTracker>;
 
 function empty(nowMs: number): SessionActivity {
-  return { stream: null, tools: [], files: [], lastEventMs: nowMs, samples: [] };
+  return { stream: null, tools: [], files: [], lastEventMs: nowMs, startedMs: null, endedMs: null, samples: [] };
 }
 
 function sample(activity: SessionActivity, chars: number, nowMs: number): void {
   const slot = Math.floor(nowMs / SAMPLE_MS);
   const last = activity.samples.at(-1);
   if (last?.slot === slot) last.chars += chars;
-  else activity.samples = [...activity.samples, { slot, chars }].slice(-MAX_SAMPLES);
+  else activity.samples = [...activity.samples, { slot, chars }].slice(-SPEED_SAMPLES);
 }
 
 /** Characters written in each of the last `count` half seconds. */
@@ -186,7 +191,13 @@ export function pathOf(tool: ToolCall): string | null {
     return typeof patch === "string" ? patchedFile(patch) : null;
   }
   const match = /"(?:path|filePath)"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(tool.raw);
-  return match ? (JSON.parse(match[1]!) as string) : patchedFile(tool.raw);
+  if (!match) return patchedFile(tool.raw);
+  try {
+    return JSON.parse(match[1]!) as string;
+  } catch {
+    // Models sometimes leave a backslash alone.
+    return null;
+  }
 }
 
 function patchedFile(patch: string): string | null {
@@ -211,4 +222,25 @@ export function targetOf(tool: ToolCall): string {
       .map((key) => tool.input![key])
       .find((value) => typeof value === "string") ?? "";
   return (target as string).replace(/\s+/g, " ").trim();
+}
+
+export const hasFailed = (agent: { outcome?: string }): boolean =>
+  agent.outcome === "failed" || agent.outcome === "interrupted";
+
+export type AgentState = "running" | "waiting" | "failed";
+
+/**
+ * What the card says of a subagent, or null when it has nothing left to say: one that finished
+ * goes away, and one that failed stays until the next prompt, to be noticed. One that waits for
+ * subagents of its own hasn't finished.
+ */
+export function agentState(
+  agent: { outcome?: string; time: { idle?: number; updated: number } },
+  isRunning: boolean,
+  hasRunningAgents: boolean,
+  lastPromptMs: number,
+): AgentState | null {
+  if (isRunning) return "running";
+  if (hasRunningAgents) return "waiting";
+  return hasFailed(agent) && (agent.time.idle ?? agent.time.updated) >= lastPromptMs ? "failed" : null;
 }

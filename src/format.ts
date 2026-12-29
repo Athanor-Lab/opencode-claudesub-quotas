@@ -1,38 +1,52 @@
 import type { Amount, QuotaRow, QuotaState } from "./types.js";
 
-const locale = numberLocale();
-const integers = new Intl.NumberFormat(locale, { useGrouping: "always" });
-const cents = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** From when a card tells the age of its numbers. */
+const OLD_MS = 5 * 60_000;
 
-/** The terminal's locale. Bun always reports en-US. */
-function numberLocale(): string {
-  const { LC_ALL, LC_NUMERIC, LANG } = process.env;
-  const name = (LC_ALL || LC_NUMERIC || LANG || "").split(".")[0]!.replace("_", "-");
-  try {
-    return Intl.getCanonicalLocales(name)[0] ?? "en-US";
-  } catch {
-    return "en-US";
-  }
+/** "1,234,567" or "1,234.5". By hand, because the desktop window has no `Intl`. */
+export function formatNumber(value: number): string {
+  return group(String(value));
 }
 
-export function formatNumber(value: number): string {
-  return integers.format(value);
+function group(digits: string): string {
+  const [whole, fraction] = digits.split(".") as [string, string?];
+  return whole.replace(/\B(?=(\d{3})+$)/g, ",") + (fraction ? `.${fraction}` : "");
+}
+
+/** "999", "107K", "6.4M" or "790M", or all the digits. */
+export function formatTokens(value: number, isFull: boolean): string {
+  if (isFull || value < 1_000) return formatNumber(value);
+  const thousands = Math.round(value / 1_000);
+  if (thousands < 1_000) return `${thousands}K`;
+  const tenths = Math.round(value / 100_000);
+  return tenths < 1_000 ? `${(tenths / 10).toFixed(1)}M` : `${Math.round(value / 1_000_000)}M`;
 }
 
 export function formatDollars(value: number): string {
-  return `$${cents.format(value)}`;
+  return `$${formatCents(value)}`;
+}
+
+/** Whole percentages. Only a limit that isn't used says 0%, and only one that is used up says 100%. */
+export function formatPercent(percent: number): string {
+  if (percent > 0 && percent < 1) return "<1%";
+  return `${percent < 100 ? Math.min(99, Math.round(percent)) : 100}%`;
 }
 
 /** "$12.40", "¥110.00" or "1,500 points". */
 export function formatAmount({ value, unit }: Amount): string {
   if (!/^[A-Z]{3}$/.test(unit)) return `${formatNumber(Math.round(value * 100) / 100)} ${unit}`;
   const symbol = ({ USD: "$", EUR: "€", GBP: "£", CNY: "¥" } as Record<string, string>)[unit] ?? `${unit} `;
-  return `${value < 0 ? "-" : ""}${symbol}${cents.format(Math.abs(value))}`;
+  return `${value < 0 ? "-" : ""}${symbol}${formatCents(Math.abs(value))}`;
+}
+
+function formatCents(value: number): string {
+  return group(value.toFixed(2));
 }
 
 /** What went wrong, and how to fix it when the user can. */
 export function errorText({ name, error }: Pick<QuotaState, "name" | "error">): string {
   const isClaude = name === "Claude";
+  const service = isClaude ? "Anthropic" : name;
   switch (error) {
     case "no_credentials":
       return isClaude ? "Not signed in: claude auth login" : "Not signed in: use /connect";
@@ -41,14 +55,30 @@ export function errorText({ name, error }: Pick<QuotaState, "name" | "error">): 
     case "rate_limited":
       return "Rate limited, retrying later";
     case "network":
-      return `Can't reach ${isClaude ? "Anthropic" : name}`;
+      return `Can't reach ${service}`;
     case "format":
-      return `Unknown response from ${isClaude ? "Anthropic" : name}`;
+      return `Unknown response from ${service}`;
     case "no_server":
       return "Add the plugin to opencode.jsonc";
     case null:
       return "";
+    default:
+      return `HTTP ${error.slice("http_".length)} from ${service}`;
   }
+}
+
+/** The title of a plan's card, with the age of its numbers when they are old. */
+export function planTitle({ name, fetchedAtMs }: QuotaState, nowMs: number): { name: string; age: string } {
+  const ageMs = fetchedAtMs === null ? 0 : nowMs - fetchedAtMs;
+  return {
+    name: name === "Claude" ? "Claude plan" : name,
+    age: ageMs > OLD_MS ? ` \u00b7 ${formatSpan(ageMs)} ago` : "",
+  };
+}
+
+/** A limit for one model has no bar while that model isn't used. */
+export function isUnusedModel(row: QuotaRow): boolean {
+  return row.isSingleModel === true && row.percent === 0;
 }
 
 /** Clamps a value to 0-100. */
@@ -56,16 +86,24 @@ export function clampPercent(value: number): number {
   return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
 }
 
-/** Formats a reset time as a short countdown: "5m", "15h", "2d", "now". */
+/** Formats a reset time as a countdown: "5m", "2h 10m", "6d 16h", "now". */
 export function formatResetCountdown(resetsAt: string | null, nowMs: number): string {
   const deltaMs = resetsAt === null ? NaN : new Date(resetsAt).getTime() - nowMs;
   if (!Number.isFinite(deltaMs)) return "--";
   if (deltaMs <= 0) return "now";
 
-  const minutes = Math.max(1, Math.round(deltaMs / 60_000));
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.round(minutes / 60);
-  return hours < 24 ? `${hours}h` : `${Math.round(hours / 24)}d`;
+  return formatSpan(deltaMs);
+}
+
+/** The two biggest units of a duration, rounded down, without the ones at zero. */
+function formatSpan(ms: number): string {
+  const minutes = Math.max(1, Math.floor(ms / 60_000));
+  const hours = Math.floor(minutes / 60);
+  const [big, small] =
+    hours >= 24
+      ? [`${Math.floor(hours / 24)}d`, hours % 24 && `${hours % 24}h`]
+      : [hours && `${hours}h`, minutes % 60 && `${minutes % 60}m`];
+  return [big, small].filter(Boolean).join(" ");
 }
 
 /** Formats a duration: "8s", "1m 05s", "2h 10m". */
@@ -81,30 +119,19 @@ function pad(value: number): string {
   return String(value).padStart(2, "0");
 }
 
-export function truncateEnd(text: string, width: number): string {
-  return text.length <= width ? text : `${text.slice(0, Math.max(0, width - 1))}\u2026`;
-}
-
-export function truncateStart(text: string, width: number): string {
-  return text.length <= width ? text : `\u2026${text.slice(text.length - Math.max(0, width - 1))}`;
-}
-
 export function renderBar(percent: number, width: number): string {
-  const filled = Math.round((clampPercent(percent) / 100) * width);
+  const value = clampPercent(percent);
+  const filled = Math.min(Math.round((value / 100) * width), value < 100 ? width - 1 : width);
   return "\u2588".repeat(filled) + "\u2591".repeat(width - filled);
 }
 
-const resetDay = new Intl.DateTimeFormat("en-US", {
-  weekday: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /** Formats a reset time in the local time zone: "Tue 12:00". */
 export function formatResetDay(resetsAt: string): string {
   const time = new Date(resetsAt);
-  return Number.isNaN(time.getTime()) ? "--" : resetDay.format(time);
+  if (Number.isNaN(time.getTime())) return "--";
+  return `${WEEKDAYS[time.getDay()]} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
 }
 
 /** Renders the limits as plain text, one line each. */
@@ -130,7 +157,7 @@ export function renderBoxedPanel(state: QuotaState, nowMs: number): string {
 
 function renderLine(row: QuotaRow, labelWidth: number, nowMs: number): string {
   if (row.percent === null) return `${row.label.padEnd(labelWidth)}  ${row.amount ? formatAmount(row.amount) : "--"}`;
-  const percent = `${Math.round(row.percent)}%`.padStart(4);
+  const percent = formatPercent(row.percent).padStart(4);
   const reset = formatResetCountdown(row.resetsAt, nowMs);
   return `${row.label.padEnd(labelWidth)}  ${renderBar(row.percent, 12)} ${percent}  resets ${reset}`;
 }

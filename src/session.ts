@@ -1,8 +1,5 @@
-import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
-
-const PRICING_FILE = join(homedir(), ".claude", "pricing.tsv");
+import { formatDollars } from "./format.js";
+import { CLAUDE_ID } from "./types.js";
 
 export interface Tokens {
   input: number;
@@ -22,13 +19,19 @@ export interface Totals {
 /** Dollars per token. */
 export type Prices = ReadonlyMap<string, Totals>;
 
+export interface ModelRef {
+  id: string;
+  providerID: string;
+}
+
 export interface SessionUsage {
+  model: ModelRef | undefined;
   modelName: string;
   tokens: Tokens;
   cost: number;
 }
 
-export function sumTokens(sessions: readonly SessionUsage[]): Totals {
+export function sumTokens(sessions: ReadonlyArray<{ tokens: Tokens }>): Totals {
   const totals: Totals = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
   for (const { tokens } of sessions) {
     totals.input += tokens.input;
@@ -47,38 +50,75 @@ export function newTokens(totals: Totals): number {
   return totals.input + totals.output + totals.cacheWrite;
 }
 
+/** How many other models the subagents used, not counting the ones that did nothing. */
+export function countOtherModels(
+  own: ModelRef | undefined,
+  subagents: ReadonlyArray<{ model?: ModelRef | undefined; tokens: Tokens }>,
+): number {
+  const others = subagents.flatMap(({ model, tokens }) => {
+    const used = sumTokens([{ tokens }]);
+    return model && !isSameModel(model, own) && newTokens(used) + used.cacheRead > 0 ? [modelKey(model)] : [];
+  });
+  return new Set(others).size;
+}
+
+export const modelKey = ({ providerID, id }: ModelRef): string => `${providerID}/${id}`;
+
+export const isSameModel = (one: ModelRef, other: ModelRef | undefined): boolean =>
+  other !== undefined && modelKey(one) === modelKey(other);
+
+export interface Cost {
+  dollars: number;
+  /** Some of it comes from list prices. */
+  estimated: boolean;
+  /** Some session has no known price, so the real cost is higher. */
+  isPartial: boolean;
+}
+
 /**
  * Adds up what the sessions cost. OpenCode reports 0 on a Claude plan, so those
- * are estimated from list prices. Returns null when a price is missing.
+ * are estimated from list prices. Returns null when no price is known.
  */
-export function costOf(
-  sessions: readonly SessionUsage[],
-  prices: Prices,
-): { dollars: number; estimated: boolean } | null {
+export function costOf(sessions: readonly SessionUsage[], prices: Prices): Cost | null {
   let dollars = 0;
+  let known = 0;
+  let unknown = 0;
   let estimated = false;
   for (const session of sessions) {
     if (session.cost > 0) {
       dollars += session.cost;
+      known++;
       continue;
     }
     const used = sumTokens([session]);
     if (used.input + used.output + used.cacheWrite + used.cacheRead === 0) continue;
-    const price = prices.get(priceKey(session.modelName));
-    if (!price) return null;
+    const price = prices.get(session.model?.id ?? "") ?? prices.get(priceKey(session.modelName));
+    if (!price) {
+      unknown++;
+      continue;
+    }
+    known++;
     estimated = true;
     dollars +=
       used.input * price.input +
       used.output * price.output +
-      used.cacheWrite * price.cacheWrite +
+      used.cacheWrite * cacheWritePrice(session.model, price) +
       used.cacheRead * price.cacheRead;
   }
-  return { dollars, estimated };
+  return unknown > 0 && known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
 }
 
-/** Reads ~/.claude/pricing.tsv: model, input, output, cache write, cache read. */
-export async function loadPrices(): Promise<Prices> {
-  return parsePrices(await readFile(PRICING_FILE, "utf-8").catch(() => ""));
+/**
+ * Claude Code keeps its cache for an hour, and Anthropic's price for that is twice the input.
+ * The price list only has the one for five minutes. OpenCode doesn't tell them apart.
+ */
+function cacheWritePrice(model: ModelRef | undefined, price: Totals): number {
+  return model?.providerID === CLAUDE_ID ? 2 * price.input : price.cacheWrite;
+}
+
+/** "$8.95", "≈ $8.95" from list prices, or "≥ $8.95" when some price is missing. */
+export function costText({ dollars, estimated, isPartial }: Cost): string {
+  return `${isPartial ? "\u2265 " : estimated ? "\u2248 " : ""}${formatDollars(dollars)}`;
 }
 
 export function parsePrices(tsv: string): Prices {

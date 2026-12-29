@@ -1,0 +1,533 @@
+import { describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { buildGui, OUTPUT } from "../../scripts/build-gui.js";
+import type { QuotaState } from "../types.js";
+
+const ROOT = join(import.meta.dir, "..", "..");
+
+describe("the desktop bundle", () => {
+  test("is up to date: run `bun run build:gui` after changing src", async () => {
+    expect(await readFile(OUTPUT, "utf-8")).toBe(await buildGui());
+  });
+
+  test("stays within what the app loads", async () => {
+    const code = await readFile(OUTPUT, "utf-8");
+    expect(code.length).toBeLessThan(2 * 1024 * 1024);
+    expect([...code.matchAll(/require\("([^"]+)"\)/g)].map((match) => match[1])).toEqual([
+      "@opencode/plugin",
+      "@opencode/ui",
+    ]);
+    expect(code).not.toMatch(/static \{|this\.#/);
+  });
+
+  test("is what the package offers, asking only to call the server part", async () => {
+    const manifest = JSON.parse(await readFile(join(ROOT, "package.json"), "utf-8"));
+    expect(manifest.exports["./gui-experimental"]).toBe("./gui/plugin.toml");
+    expect(manifest.files).toContain("gui");
+    const plugin = Bun.TOML.parse(await readFile(join(ROOT, "gui", "plugin.toml"), "utf-8"));
+    expect(plugin).toMatchObject({ capabilities: ["server-rpc"], stores: [{ name: "column-hidden" }] });
+  });
+});
+
+interface Node {
+  type: string;
+  props: Record<string, any>;
+  children: Node[];
+}
+
+const ui = new Proxy(
+  {},
+  {
+    // Text and icons take what they show first, then their props.
+    get: (_, type: string) => (first?: unknown, second?: unknown) =>
+      typeof first === "string"
+        ? { type, props: { ...(second as object), [type === "text" ? "text" : "name"]: first }, children: [] }
+        : { type, props: { ...(first as object) }, children: (second as Node[] | undefined) ?? [] },
+  },
+);
+
+const all = (node: Node | null): Node[] => (node ? [node, ...node.children.flatMap(all)] : []);
+const texts = (node: Node | null) =>
+  all(node).flatMap((item) => (item.type === "text" || item.type === "badge" ? [String(item.props["text"])] : []));
+/** The words of one card. */
+const card = (column: Node | null, title: string) =>
+  texts(all(column).find((item) => item.props["key"] === title) ?? null);
+
+function signal<T extends unknown[]>() {
+  const callbacks: Array<(...args: T) => void> = [];
+  return {
+    Connect: (callback: (...args: T) => void) => void callbacks.push(callback),
+    fire: (...args: T) => callbacks.forEach((callback) => callback(...args)),
+  };
+}
+
+const settle = async () => {
+  for (let turn = 0; turn < 20; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+};
+
+const tokens = (input: number, output: number, read: number, write = 0) => ({
+  input,
+  output,
+  reasoning: 0,
+  cache: { read, write },
+});
+
+const NOW = Date.now();
+const DIRECTORY = "/work/project";
+const OPUS = { providerID: "claude-agent", id: "claude-opus-5-6" };
+const REPLY = { id: "m", type: "assistant", model: OPUS, time: { created: NOW } };
+
+function session(id: string, extra: Record<string, unknown> = {}) {
+  return {
+    id,
+    cost: 0,
+    tokens: tokens(10_000, 2_000, 500_000, 300),
+    time: { created: NOW - 60_000, updated: NOW, idle: NOW },
+    location: { directory: DIRECTORY },
+    title: id,
+    model: { ...OPUS, variant: "high" },
+    ...extra,
+  };
+}
+
+const LIMITS: QuotaState = {
+  name: "Claude",
+  plan: "Ultra",
+  fetchedAtMs: NOW,
+  error: null,
+  rows: [
+    {
+      id: "w",
+      label: "Weekly",
+      percent: 77,
+      resetsAt: new Date(NOW + 13 * 3_600_000 + 50_000).toISOString(),
+      severity: "warning",
+    },
+    {
+      id: "x",
+      label: "Extra usage",
+      percent: null,
+      amount: { value: 1234.5, unit: "USD" },
+      resetsAt: null,
+      severity: "normal",
+    },
+  ],
+};
+
+/** Loads the bundle the way the app does, without the globals its runtime lacks. */
+async function start(
+  options: {
+    sessionId?: string | null;
+    narrow?: boolean;
+    limits?: QuotaState | null;
+    serverPart?: boolean;
+    /** Messages of the subagents that work since `busyMs`, newest first. */
+    working?: Record<string, object[]>;
+    busyMs?: number;
+  } = {},
+) {
+  const sessions: Record<string, any> = {
+    root: session("root"),
+    child: session("child", { parentID: "root", agent: "general", title: "Review the change" }),
+    other: session("other", { model: { providerID: "openai", id: "gpt-5" } }),
+  };
+  const prompts: Record<string, string> = { root: "msg_1", other: "msg_9" };
+  const asked: Array<{ id: string; maxAgeMs: number | null }> = [];
+  const opened: unknown[] = [];
+  const pages: string[] = [];
+  for (const id of Object.keys(options.working ?? {})) sessions[id].time.busy = options.busyMs;
+  const events = signal<[{ type: string; data: unknown }]>();
+  const routes = signal<[unknown]>();
+  const focus = signal<[boolean]>();
+  const later: Array<{ seconds: number; run: () => void }> = [];
+  let route =
+    options.sessionId === null
+      ? { kind: "home" }
+      : { kind: "session", sessionId: options.sessionId ?? "root", server: "local" };
+  let fired = 0;
+  let hidden = false;
+  const hiddenChanged = signal<[boolean]>();
+  let button: any;
+  const commands: Record<string, () => void> = {};
+  const settings = { fullTokens: false };
+  let slot: any;
+
+  function get(path: string): unknown {
+    if (path === "/api/session/active") return { data: options.working ?? {} };
+    const history = /^\/api\/session\/(\w+)\/message\?(?:order=desc&)?limit=\d+(?:&cursor=(\d+))?$/.exec(path);
+    if (history) {
+      const [, id = "", cursor = "0"] = history;
+      pages.push(`${id} ${cursor}`);
+      const from = Number(cursor);
+      return { data: options.working?.[id]?.slice(from, from + 2) ?? [], cursor: { next: String(from + 2) } };
+    }
+    const parent = /^\/api\/session\?parentID=(\w+)/.exec(path);
+    if (parent) return { data: Object.values(sessions).filter((item) => item.parentID === parent[1]) };
+    const message = /^\/api\/session\/(\w+)\/message\?type=(\w+)/.exec(path);
+    if (message?.[2] === "user") {
+      const id = prompts[message[1]!];
+      return { data: id ? [{ id, time: { created: NOW - 30_000 } }] : [] };
+    }
+    if (message)
+      return {
+        data: [500, 900].map((output) => ({ ...REPLY, tokens: tokens(0, output, 0) })),
+      };
+    return { data: sessions[path.split("/").at(-1)!] };
+  }
+
+  const services: Record<string, unknown> = {
+    App: { Route: () => route, RouteChanged: routes },
+    Server: {
+      RequestAsync: async (_: string, path: string) => ({ ok: true, status: 200, json: get(path) }),
+      RpcAsync: async (rpc: string, method: string, input: any) => {
+        expect(rpc).toBe("opencode-claudesub-quotas");
+        if (method === "limits") asked.push(input);
+        if (options.serverPart === false) return { ok: false, status: 404 };
+        if (method === "settings") Object.assign(settings, input);
+        const output =
+          method === "settings"
+            ? { ...settings }
+            : method === "prices"
+              ? {
+                  prices: {
+                    "claude-opus-5-6": { input: 0.000004, output: 0.00002, cacheWrite: 0.000005, cacheRead: 2e-7 },
+                  },
+                }
+              : {
+                  state: input.id === "claude-agent" ? (options.limits === undefined ? LIMITS : options.limits) : null,
+                };
+        return { ok: true, status: 200, json: { output } };
+      },
+      OnEvent: (prefix: string) => ({
+        Connect: (run: (event: { type: string; data: unknown }) => void) =>
+          events.Connect((event) => event.type.startsWith(prefix) && run(event)),
+      }),
+      Connected: signal(),
+    },
+    Models: {
+      Get: (_: string, id: string) => ({ modelName: id === "claude-opus-5-6" ? "Claude Opus 5.6" : id }),
+      List: () => [],
+      Changed: signal(),
+    },
+    Store: {
+      Value: () => ({
+        Get: () => hidden,
+        Set: (value: boolean) => {
+          hidden = value;
+          hiddenChanged.fire(value);
+        },
+        Changed: hiddenChanged,
+      }),
+    },
+    Layout: { Narrow: () => options.narrow === true },
+    Tabs: { Open: (spec: unknown) => void opened.push(spec) },
+  };
+
+  const module: { exports?: any } = {};
+  const task = {
+    delay: (seconds: number, run: () => void) => later.push({ seconds, run }),
+    cancel: () => {},
+    defer: (run: () => void) => queueMicrotask(run),
+  };
+  const load = new Function("require", "module", "task", "Intl", "process", await readFile(OUTPUT, "utf-8"));
+  load((name: string) => (name === "@opencode/ui" ? ui : { defineWindow: (setup: unknown) => setup }), module, task);
+  module.exports({
+    CreateSignal: () => ({ Fire: () => void fired++, Version: () => fired, Connect: () => {} }),
+    GetService: (name: string) => services[name],
+    AddCommand: (spec: { id: string; run: () => void }) => (commands[spec.id] = spec.run),
+    AddTitlebarItem: (spec: unknown) => ((button = spec), { Refresh: () => {} }),
+    AddSlot: (spec: unknown) => (slot = spec),
+    FocusChanged: focus,
+    Disposing: signal(),
+  });
+  await settle();
+
+  return {
+    sessions,
+    prompts,
+    asked,
+    opened,
+    pages,
+    fired: () => fired,
+    draw: (width = 1440): Node | null =>
+      slot.render({ Memo: (_: string, __: string, build: () => Node) => build() }, { width }),
+    button: () => button.show(),
+    toggle: () => commands["toggle"]!(),
+    async toggleTokens() {
+      commands["tokens"]!();
+      await settle();
+    },
+    settings,
+    focus: focus.fire,
+    async emit(type: string, data: Record<string, unknown>) {
+      events.fire({ type, data });
+      await settle();
+    },
+    async open(sessionId: string) {
+      route = { kind: "session", sessionId, server: "local" };
+      routes.fire(route);
+      await settle();
+    },
+    /** Runs what was scheduled, once. */
+    async tick() {
+      for (const item of later.splice(0)) item.run();
+      await settle();
+    },
+  };
+}
+
+const ended = (sessionID: string) => ["session.execution.succeeded", { sessionID }] as const;
+
+describe("the column", () => {
+  test("adds up the session and its subagents, with cache reads out of the total", async () => {
+    const app = await start();
+    expect(card(app.draw(), "Session")).toEqual([
+      "Session",
+      "Claude Opus 5.6",
+      "high",
+      "Input",
+      "20K",
+      "Output",
+      "4K",
+      "Cache write",
+      "600",
+      "Total",
+      "25K",
+      "Cache read",
+      "1.0M",
+      "List price",
+      "\u2248 $0.36",
+      "Output per reply",
+      "max 900",
+    ]);
+    const chart = all(app.draw()).find((item) => item.type === "chart");
+    expect(chart?.props["series"][0].values).toEqual([900, 500]);
+  });
+
+  test("writes all the digits when asked, here or in another window", async () => {
+    const app = await start();
+    const total = () => card(app.draw(), "Session")[10];
+    expect(total()).toBe("25K");
+    await app.toggleTokens();
+    expect(app.settings).toEqual({ fullTokens: true });
+    expect(total()).toBe("24,600");
+    await app.emit("rpc.opencode-claudesub-quotas.settings", { fullTokens: false });
+    expect(total()).toBe("25K");
+  });
+
+  test("after a change of model, tokens keep the price of the model that used them", async () => {
+    const app = await start();
+    const cost = () => card(app.draw(), "Session")[14];
+    expect(cost()).toBe("\u2248 $0.36");
+    // The next step is by a model without a price, and what Opus used still has its own.
+    await app.emit("session.step.started", { sessionID: "root", model: { providerID: "claude-agent", id: "new" } });
+    expect(cost()).toBe("\u2265 $0.21");
+  });
+
+  test("shows the plan with a progress bar per limit and amounts in full", async () => {
+    const app = await start();
+    const words = card(app.draw(), "Claude plan");
+    expect(words).toContain("\u2726 Ultra");
+    expect(words).toContain("77%");
+    expect(words).toContain("$1,234.50");
+    expect(words).toContain("Resets in 13h");
+    const bars = all(app.draw()).filter((item) => item.type === "progressBar");
+    expect(bars.map((bar) => [bar.props["value"], bar.props["tone"]])).toEqual([[77, "warning"]]);
+  });
+
+  test("tells other models, old numbers and unused limits like the terminal", async () => {
+    const rows = [
+      { id: "a", label: "Weekly", percent: 99.7, resetsAt: null, severity: "critical" as const },
+      {
+        id: "b",
+        label: "Weekly \u00b7 Fable",
+        percent: 0,
+        resetsAt: null,
+        severity: "normal" as const,
+        isSingleModel: true,
+      },
+    ];
+    const app = await start({ limits: { ...LIMITS, rows, fetchedAtMs: NOW - 14 * 60_000 } });
+    const words = card(app.draw(), "Claude plan");
+    expect(words[0]).toBe("Claude plan \u00b7 14m ago");
+    expect(words).toContain("99%");
+    expect(all(app.draw()).filter((item) => item.type === "progressBar")).toHaveLength(1);
+    expect(card(app.draw(), "Session")).not.toContain("+1");
+    await app.emit("session.model.selected", {
+      sessionID: "child",
+      model: { providerID: "claude-agent", id: "haiku" },
+    });
+    expect(card(app.draw(), "Session")).toContain("+1");
+  });
+
+  test("leaves the plan out when the provider doesn't tell its limits", async () => {
+    const app = await start({ sessionId: "other" });
+    expect(card(app.draw(), "Claude plan")).toEqual([]);
+    expect(card(app.draw(), "Session")).toContain("Total");
+  });
+
+  test("is empty without a session, when hidden and in a narrow window", async () => {
+    const home = await start({ sessionId: null });
+    expect(home.draw()).toBeNull();
+    expect(home.button()).toBeNull();
+    expect(home.asked).toEqual([]);
+
+    const narrow = await start({ narrow: true });
+    expect(narrow.draw()).toBeNull();
+    expect(narrow.button()).toBeNull();
+
+    const app = await start();
+    expect(app.draw(900)).toBeNull();
+    expect(app.draw()).not.toBeNull();
+    expect(app.button()).toMatchObject({ pressed: true, icon: "layout-right-partial" });
+    app.toggle();
+    expect(app.draw()).toBeNull();
+    expect(app.button()).toMatchObject({ pressed: false, icon: "layout-right" });
+    app.toggle();
+    expect(app.draw()).not.toBeNull();
+  });
+});
+
+describe("activity", () => {
+  test("says that it is idle while nothing works", async () => {
+    const app = await start();
+    expect(card(app.draw(), "Activity")).toEqual(["Activity", "Idle", ""]);
+    const loaders = () => all(app.draw()).filter((item) => item.type === "loader").length;
+    // Nothing works, so nothing spins.
+    expect(loaders()).toBe(0);
+    await app.emit("session.execution.started", { sessionID: "child" });
+    expect(card(app.draw(), "Activity")).not.toContain("Idle");
+    await app.emit("session.execution.succeeded", { sessionID: "child" });
+    expect(card(app.draw(), "Activity")).toContain("Idle");
+  });
+
+  test("shows what runs, the files written and the subagents, which open on click", async () => {
+    const app = await start();
+    const data = { sessionID: "root", id: "call_1" };
+    await app.emit("session.execution.started", { sessionID: "root" });
+    await app.emit("session.tool.input.started", { ...data, name: "write" });
+    await app.emit("session.tool.called", {
+      ...data,
+      input: { path: `${DIRECTORY}/notes/a.txt`, content: "x".repeat(8_000) },
+    });
+    expect(card(app.draw(), "Activity")).toContain("write notes/a.txt");
+
+    await app.emit("session.tool.success", data);
+    await app.emit("session.text.delta", { sessionID: "root", delta: "word ".repeat(100) });
+    const words = card(app.draw(), "Activity");
+    expect(words).toContain("Writing the reply");
+    expect(words).toContain("~125 tok");
+    expect(words).toContain("notes/a.txt");
+    expect(words).toContain("~2K tok");
+    // It has already finished.
+    expect(words).not.toContain("Review the change");
+
+    await app.emit("session.execution.started", { sessionID: "child" });
+    const running = card(app.draw(), "Activity");
+    expect(running).toContain("Review the change");
+    expect(running).toContain("general \u00b7 working");
+    // Its earlier rounds don't count.
+    const steps = async (id: string, output: number) =>
+      app.emit("session.step.ended", { sessionID: "child", assistantMessageID: id, tokens: tokens(0, output, 900) });
+    await steps("msg_a", 1_200);
+    await steps("msg_b", 300);
+    expect(card(app.draw(), "Activity")).toContain("2K tok");
+    const row = all(app.draw()).find((item) => item.props["key"] === "agent-child")!;
+    row.props["onPress"]();
+    expect(app.opened).toEqual([{ sessionId: "child", server: "local" }]);
+
+    await app.emit("session.execution.succeeded", { sessionID: "child" });
+    expect(card(app.draw(), "Activity")).not.toContain("Review the change");
+  });
+
+  test("reads what a subagent did in its round before the window was there", async () => {
+    const reply = (id: string, created: number, output: number) => ({
+      ...REPLY,
+      id,
+      time: { created },
+      tokens: tokens(0, output, 0),
+    });
+    const messages = [
+      reply("old", NOW - 50_000, 90_000),
+      reply("one", NOW - 8_000, 4_000),
+      reply("two", NOW - 5_000, 3_000),
+    ];
+    const app = await start({ working: { child: messages.toReversed() }, busyMs: NOW - 9_000 });
+    const words = card(app.draw(), "Activity");
+    expect(words).toContain("general \u00b7 working");
+    expect(words).toContain("7K tok");
+    // Only as far back as it needs to.
+    expect(app.pages).toEqual(["child 0", "child 2"]);
+  });
+
+  test("redraws by the clock only while something runs and the window has focus", async () => {
+    const app = await start();
+    await app.tick();
+    const idle = app.fired();
+    await app.tick();
+    expect(app.fired()).toBe(idle);
+
+    await app.emit("session.execution.started", { sessionID: "child" });
+    const running = app.fired();
+    await app.tick();
+    expect(app.fired()).toBe(running + 1);
+
+    app.focus(false);
+    await app.tick();
+    expect(app.fired()).toBe(running + 1);
+  });
+});
+
+describe("fetching the limits", () => {
+  test("once when a session is opened, then once per prompt when its reply ends", async () => {
+    const app = await start();
+    expect(app.asked).toEqual([{ id: "claude-agent", maxAgeMs: 300_000 }]);
+    app.asked.length = 0;
+
+    // Tool calls, text and subagents don't count.
+    await app.emit("session.step.ended", { sessionID: "root" });
+    await app.emit("session.tool.success", { sessionID: "root", id: "call_1" });
+    await app.emit("session.text.delta", { sessionID: "root", delta: "word" });
+    await app.emit(...ended("child"));
+    expect(app.asked).toEqual([]);
+
+    await app.emit(...ended("root"));
+    expect(app.asked).toEqual([{ id: "claude-agent", maxAgeMs: 15_000 }]);
+    // The turn that starts when a subagent reports back.
+    await app.emit(...ended("root"));
+    expect(app.asked).toHaveLength(1);
+
+    app.prompts["root"] = "msg_2";
+    await app.emit("session.execution.failed", { sessionID: "root" });
+    expect(app.asked).toHaveLength(2);
+  });
+
+  test("again when the model moves to another provider", async () => {
+    const app = await start();
+    app.asked.length = 0;
+    await app.emit("session.model.selected", { sessionID: "root", model: { providerID: "claude-agent", id: "other" } });
+    expect(app.asked).toEqual([]);
+    await app.emit("session.model.selected", { sessionID: "root", model: { providerID: "openai", id: "gpt-5" } });
+    expect(app.asked).toEqual([{ id: "openai", maxAgeMs: 300_000 }]);
+    expect(card(app.draw(), "Claude plan")).toEqual([]);
+  });
+
+  test("when another session is opened", async () => {
+    const app = await start();
+    app.asked.length = 0;
+    await app.open("other");
+    expect(app.asked).toEqual([{ id: "openai", maxAgeMs: 300_000 }]);
+  });
+
+  test("says that the server part is missing after three tries", async () => {
+    const app = await start({ serverPart: false });
+    expect(card(app.draw(), "Limits")).toEqual([]);
+    await app.tick();
+    await app.tick();
+    expect(app.asked).toHaveLength(3);
+    expect(card(app.draw(), "Limits")).toEqual(["Limits", "Add the plugin to opencode.jsonc"]);
+    await app.tick();
+    expect(app.asked).toHaveLength(3);
+  });
+});

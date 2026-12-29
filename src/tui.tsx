@@ -4,10 +4,11 @@ import { createEffect, createMemo, createSignal, on, Show } from "solid-js";
 import { ActivityCard } from "./activity-card.js";
 import { createActivityTracker, createReplyWatcher } from "./activity.js";
 import { PlanCard, SessionCard } from "./cards.js";
-import { renderPanel } from "./format.js";
-import { Quotas, type LimitsOutput } from "./rpc.js";
-import { loadPrices, type Prices } from "./session.js";
-import type { QuotaState } from "./types.js";
+import { planTitle, renderPanel } from "./format.js";
+import { Quotas, type LimitsOutput, type SettingsInput } from "./rpc.js";
+import { loadPrices } from "./pricing.js";
+import type { Prices } from "./session.js";
+import { SETTINGS_EVENT, type QuotaState, type Settings } from "./types.js";
 
 const TICK_MS = 5_000;
 const STARTUP_MAX_AGE_MS = 5 * 60_000;
@@ -18,7 +19,7 @@ const PATIENCE = 3;
 const EMPTY: QuotaState = { name: "Limits", rows: [], plan: null, fetchedAtMs: null, error: null };
 
 const REFRESH_OPTIONS = [
-  { title: "After every reply (default)", value: 0 },
+  { title: "After every prompt (default)", value: 0 },
   { title: "Every 30 seconds", value: 30 },
   { title: "Every 60 seconds", value: 60 },
   { title: "Every 90 seconds", value: 90 },
@@ -26,16 +27,23 @@ const REFRESH_OPTIONS = [
   { title: "Every 5 minutes", value: 300 },
 ];
 
+const TOKEN_OPTIONS = [
+  { title: "524K (default)", value: false },
+  { title: "524,454", value: true },
+];
+
 export default Plugin.define({
   id: "opencode-claudesub-quotas",
   setup(context) {
-    // 0 seconds means "after every reply".
+    // 0 seconds means "after every prompt".
     const [settings, updateSettings] = context.storage.store("settings", {
       initial: { refreshSeconds: 0 },
     });
     // By integration. Null is a provider that has no limits to show.
     const [states, setStates] = createSignal<Record<string, QuotaState | null>>({});
     const [now, setNow] = createSignal(Date.now());
+    // Null until the server part tells it.
+    const [fullTokens, setFullTokens] = createSignal<boolean | null>(null);
     const [prices, setPrices] = createSignal<Prices>(new Map());
     const { session: sessions } = context.data;
     const quotas = context.client.rpc(Quotas);
@@ -67,7 +75,19 @@ export default Plugin.define({
       setNow(Date.now());
     }
 
+    /** Reads the settings, after changing the given ones. They hold in every window. */
+    async function syncSettings(change: SettingsInput = {}): Promise<boolean> {
+      try {
+        setFullTokens(((await quotas.settings(change)) as Settings).fullTokens);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
     function tick() {
+      // The server part starts a little after the sidebar.
+      if (fullTokens() === null) void syncSettings();
       const id = current();
       if (settings.refreshSeconds > 0) return update(id, settings.refreshSeconds * 1000);
       const known = id ? states()[id] : undefined;
@@ -76,6 +96,7 @@ export default Plugin.define({
     }
 
     void loadPrices().then(setPrices);
+    void syncSettings();
     // Also when the session changes to a model of another provider.
     createEffect(on(current, (id) => void update(id, STARTUP_MAX_AGE_MS)));
     const timer = setInterval(() => void tick(), TICK_MS);
@@ -86,6 +107,7 @@ export default Plugin.define({
     );
     const unsubscribe = context.data.listen(({ details }) => {
       tracker.handle(details, Date.now());
+      if (details.type === SETTINGS_EVENT) setFullTokens((details.data as Settings).fullTokens);
       if (settings.refreshSeconds === 0 && endsReply(details)) {
         void update(providerOf((details.data as { sessionID: string }).sessionID), REPLY_MIN_AGE_MS);
       }
@@ -95,23 +117,32 @@ export default Plugin.define({
       append: "sidebar.content",
       render: (input) => (
         <box flexDirection="column">
-          <SessionCard sessionID={input.sessionID} prices={prices()} />
-          <ActivityCard sessionID={input.sessionID} tracker={tracker} />
+          <SessionCard sessionID={input.sessionID} prices={prices()} fullTokens={fullTokens() === true} />
+          <ActivityCard sessionID={input.sessionID} tracker={tracker} fullTokens={fullTokens() === true} />
         </box>
       ),
     });
     context.ui.slot({
       prepend: "sidebar.footer",
       render: (input) => (
-        <Show when={states()[providerOf(input.sessionID) ?? ""]}>{(state) => <PlanCard state={state()} now={now()} />}</Show>
+        <Show when={states()[providerOf(input.sessionID) ?? ""]}>
+          {(state) => <PlanCard state={state()} now={now()} />}
+        </Show>
       ),
     });
 
+    /** Null is a provider without limits, and undefined one that hasn't answered yet. */
+    function whyNoLimits(state: null | undefined): string {
+      if (context.ui.router.current().type !== "session") return "Open a session to see its limits";
+      if (state === null) return "This provider doesn't tell its limits";
+      return "The limits are on their way, try again in a moment";
+    }
+
     function showPanel(title: string | null, duration: number) {
       const state = states()[current() ?? ""];
-      if (!state) return context.ui.toast.show({ message: "This provider doesn't tell its limits", variant: "info" });
+      if (!state) return context.ui.toast.show({ message: whyNoLimits(state), variant: "info" });
       context.ui.toast.show({
-        title: title ?? (state.name === "Claude" ? "Claude plan" : state.name),
+        title: title ?? planTitle(state, Date.now()).name,
         message: renderPanel(state, Date.now()),
         variant: state.error ? "warning" : "info",
         duration,
@@ -124,7 +155,7 @@ export default Plugin.define({
         {
           id: "quota.show",
           title: "Limits: show limits",
-          group: "Quota",
+          group: "Limits",
           palette: true,
           slash: { name: "quota" },
           run: () => showPanel(null, 8000),
@@ -132,7 +163,7 @@ export default Plugin.define({
         {
           id: "quota.now",
           title: "Limits: refresh now",
-          group: "Quota",
+          group: "Limits",
           palette: true,
           slash: { name: "quota-now" },
           run: async () => {
@@ -143,7 +174,7 @@ export default Plugin.define({
         {
           id: "quota.refresh",
           title: "Limits: set refresh interval",
-          group: "Quota",
+          group: "Limits",
           palette: true,
           slash: { name: "quota-refresh" },
           run: async () => {
@@ -157,6 +188,22 @@ export default Plugin.define({
               draft.refreshSeconds = seconds;
             });
             void tick();
+          },
+        },
+        {
+          id: "quota.tokens",
+          title: "Limits: short or full token numbers",
+          group: "Limits",
+          palette: true,
+          slash: { name: "quota-tokens" },
+          run: async () => {
+            const isFull = await context.ui.dialog.select({
+              title: "Write tokens as",
+              current: fullTokens() === true,
+              options: TOKEN_OPTIONS,
+            });
+            if (isFull === undefined || (await syncSettings({ fullTokens: isFull }))) return;
+            context.ui.toast.show({ message: "The setting couldn't be saved", variant: "warning" });
           },
         },
       ],
