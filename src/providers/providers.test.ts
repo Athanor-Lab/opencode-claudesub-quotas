@@ -154,7 +154,7 @@ test("Cloudflare needs the account, and answers in cents", async () => {
 test("a refused key, an unknown answer and a broken service are told apart", async () => {
   expect(await show("deepseek", { balance: 401 })).toBe("expired");
   expect(await show("deepseek", { balance: { hello: 1 } })).toBe("format");
-  expect(await show("deepseek", { balance: 500 })).toBe("network");
+  expect(await show("deepseek", { balance: 500 })).toBe("http_500");
   expect(await show("deepseek", { balance: 429 })).toBe("rate_limited");
 });
 

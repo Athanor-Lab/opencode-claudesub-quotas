@@ -33,6 +33,7 @@ export function formatAmount({ value, unit }: Amount): string {
 /** What went wrong, and how to fix it when the user can. */
 export function errorText({ name, error }: Pick<QuotaState, "name" | "error">): string {
   const isClaude = name === "Claude";
+  const service = isClaude ? "Anthropic" : name;
   switch (error) {
     case "no_credentials":
       return isClaude ? "Not signed in: claude auth login" : "Not signed in: use /connect";
@@ -41,13 +42,15 @@ export function errorText({ name, error }: Pick<QuotaState, "name" | "error">): 
     case "rate_limited":
       return "Rate limited, retrying later";
     case "network":
-      return `Can't reach ${isClaude ? "Anthropic" : name}`;
+      return `Can't reach ${service}`;
     case "format":
-      return `Unknown response from ${isClaude ? "Anthropic" : name}`;
+      return `Unknown response from ${service}`;
     case "no_server":
       return "Add the plugin to opencode.jsonc";
     case null:
       return "";
+    default:
+      return `HTTP ${error.slice("http_".length)} from ${service}`;
   }
 }
 

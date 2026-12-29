@@ -22,7 +22,10 @@ export type QuotaError =
   | "no_credentials"
   | "expired"
   | "rate_limited"
+  /** No answer arrived. */
   | "network"
+  /** The service answered with this HTTP status. */
+  | `http_${number}`
   | "format"
   /** The part of the plugin that runs in the server isn't there. */
   | "no_server";
