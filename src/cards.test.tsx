@@ -63,6 +63,17 @@ describe("Session", () => {
     expect(await inputOf("main")).toMatch(/^1.?234$/);
   });
 
+  test("a subagent without a price doesn't hide the cost of the others", async () => {
+    const context = createContext();
+    const model = { id: "mystery", providerID: "claude-agent" };
+    context.addSession({ id: "main", tokens: tokens(1_000_000) });
+    context.addSession({ id: "agent", parentID: "main", model, tokens: tokens(5) });
+    const main = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} />);
+    expect((await main.rows()).at(-1)).toMatch(/^\$ list price +\u2265 \$4.00$/);
+    const agent = await draw(context, () => <SessionCard sessionID="agent" prices={PRICES} />);
+    expect((await agent.rows()).at(-1)).toMatch(/cache read/);
+  });
+
   test("draws the replies once there are two", async () => {
     const context = createContext();
     const reply = (output: number) => ({ type: "assistant", tokens: tokens(0, output), time: { created: 0 } });

@@ -112,7 +112,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
       const elapsed = formatElapsed(round.endMs - round.startMs);
       const failed = session.outcome === "failed" || session.outcome === "interrupted";
       const used = tokensOf(id, round);
-      const tokens = used && newTokens(sumTokens(used.map((tokens) => ({ modelName: "", tokens, cost: 0 }))));
+      const tokens = used && newTokens(sumTokens(used.map((tokens) => ({ tokens }))));
       return [
         {
           agentID: id,

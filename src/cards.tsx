@@ -226,7 +226,8 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
     [props.sessionID, ...descendants(data.session, props.sessionID)].flatMap((id) => {
       const session = data.session.get(id);
       if (!session) return [];
-      return [{ modelName: session.model ? modelName(session.model) : "", tokens: session.tokens, cost: session.cost }];
+      const { model, tokens, cost } = session;
+      return [{ modelID: model?.id ?? "", modelName: model ? modelName(model) : "", tokens, cost }];
     }),
   );
   const totals = createMemo(() => sumTokens(usage()));
@@ -290,7 +291,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
             left={<text fg={labelColor(context.theme)}>{current().estimated ? "$ list price" : "$ cost"}</text>}
             right={
               <text fg={context.theme.text.feedback.success.base}>
-                <b>{`${current().estimated ? "\u2248 " : ""}${formatDollars(current().dollars)}`}</b>
+                <b>{`${current().isPartial ? "\u2265 " : current().estimated ? "\u2248 " : ""}${formatDollars(current().dollars)}`}</b>
               </text>
             }
           />

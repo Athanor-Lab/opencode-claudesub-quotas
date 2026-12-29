@@ -23,12 +23,13 @@ export interface Totals {
 export type Prices = ReadonlyMap<string, Totals>;
 
 export interface SessionUsage {
+  modelID: string;
   modelName: string;
   tokens: Tokens;
   cost: number;
 }
 
-export function sumTokens(sessions: readonly SessionUsage[]): Totals {
+export function sumTokens(sessions: ReadonlyArray<{ tokens: Tokens }>): Totals {
   const totals: Totals = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
   for (const { tokens } of sessions) {
     totals.input += tokens.input;
@@ -47,25 +48,37 @@ export function newTokens(totals: Totals): number {
   return totals.input + totals.output + totals.cacheWrite;
 }
 
+export interface Cost {
+  dollars: number;
+  /** Some of it comes from list prices. */
+  estimated: boolean;
+  /** Some session has no known price, so the real cost is higher. */
+  isPartial: boolean;
+}
+
 /**
  * Adds up what the sessions cost. OpenCode reports 0 on a Claude plan, so those
- * are estimated from list prices. Returns null when a price is missing.
+ * are estimated from list prices. Returns null when no price is known.
  */
-export function costOf(
-  sessions: readonly SessionUsage[],
-  prices: Prices,
-): { dollars: number; estimated: boolean } | null {
+export function costOf(sessions: readonly SessionUsage[], prices: Prices): Cost | null {
   let dollars = 0;
+  let known = 0;
+  let unknown = 0;
   let estimated = false;
   for (const session of sessions) {
     if (session.cost > 0) {
       dollars += session.cost;
+      known++;
       continue;
     }
     const used = sumTokens([session]);
     if (used.input + used.output + used.cacheWrite + used.cacheRead === 0) continue;
-    const price = prices.get(priceKey(session.modelName));
-    if (!price) return null;
+    const price = prices.get(session.modelID) ?? prices.get(priceKey(session.modelName));
+    if (!price) {
+      unknown++;
+      continue;
+    }
+    known++;
     estimated = true;
     dollars +=
       used.input * price.input +
@@ -73,7 +86,7 @@ export function costOf(
       used.cacheWrite * price.cacheWrite +
       used.cacheRead * price.cacheRead;
   }
-  return { dollars, estimated };
+  return unknown > 0 && known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
 }
 
 /** Reads ~/.claude/pricing.tsv: model, input, output, cache write, cache read. */
