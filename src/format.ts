@@ -62,16 +62,22 @@ export function clampPercent(value: number): number {
   return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;
 }
 
-/** Formats a reset time as a short countdown: "5m", "15h", "2d", "now". */
+/** Formats a reset time as a countdown: "5m", "2h 10m", "6d 16h", "now". */
 export function formatResetCountdown(resetsAt: string | null, nowMs: number): string {
   const deltaMs = resetsAt === null ? NaN : new Date(resetsAt).getTime() - nowMs;
   if (!Number.isFinite(deltaMs)) return "--";
   if (deltaMs <= 0) return "now";
 
-  const minutes = Math.max(1, Math.round(deltaMs / 60_000));
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.round(minutes / 60);
-  return hours < 24 ? `${hours}h` : `${Math.round(hours / 24)}d`;
+  return formatSpan(deltaMs);
+}
+
+/** The two biggest units of a duration, rounded down, without the ones at zero. */
+function formatSpan(ms: number): string {
+  const minutes = Math.max(1, Math.floor(ms / 60_000));
+  const hours = Math.floor(minutes / 60);
+  const [big, small] =
+    hours >= 24 ? [`${Math.floor(hours / 24)}d`, hours % 24 && `${hours % 24}h`] : [hours && `${hours}h`, minutes % 60 && `${minutes % 60}m`];
+  return [big, small].filter(Boolean).join(" ");
 }
 
 /** Formats a duration: "8s", "1m 05s", "2h 10m". */
