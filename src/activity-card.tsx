@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, Index, onCleanup, Show } from "
 import { estimateTokens, pathOf, speedOf, targetOf, type ActivityTracker, type ToolCall } from "./activity.js";
 import { Card, labelColor, roomBeside, Row, SCROLL_WIDTH } from "./cards.js";
 import { descendants } from "./family.js";
-import { formatElapsed, formatNumber, truncateEnd, truncateStart } from "./format.js";
+import { formatElapsed, formatTokens, truncateEnd, truncateStart } from "./format.js";
 import { sparkline, spinner } from "./graphics.js";
 import { createRoundReader, lastRound } from "./round.js";
 import { newTokens, sumTokens } from "./session.js";
@@ -93,7 +93,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
         icon: file.failed ? "\u2717" : "\u2713",
         tone: file.failed ? "error" : "success",
         text: relative(file.path),
-        right: `~${formatNumber(file.tokens)} tok`,
+        right: `~${formatTokens(file.tokens)} tok`,
         rightTone: "label",
         path: true,
       });
@@ -131,7 +131,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
           icon: " ",
           tone: "label",
           text: [session.agent, running ? currentStep(id) : failed ? session.outcome : "done"].filter(Boolean).join(" \u00b7 "),
-          right: tokens === null ? "" : `${formatNumber(tokens)} tok`,
+          right: tokens === null ? "" : `${formatTokens(tokens)} tok`,
           rightTone: "label",
         },
       ];
@@ -157,7 +157,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   }
 
   function speedLine(speed: string, chars: number): Line {
-    const tokens = `~${formatNumber(estimateTokens(chars))} tok`;
+    const tokens = `~${formatTokens(estimateTokens(chars))} tok`;
     return { icon: " ", tone: "label", text: speed, right: tokens, rightTone: "label" };
   }
 

@@ -7,6 +7,15 @@ export function formatNumber(value: number): string {
   return numbers.format(value);
 }
 
+/** "999", "107K", "6.4M" or "790M". */
+export function formatTokens(value: number): string {
+  if (value < 1_000) return `${value}`;
+  const thousands = Math.round(value / 1_000);
+  if (thousands < 1_000) return `${thousands}K`;
+  const tenths = Math.round(value / 100_000);
+  return tenths < 1_000 ? `${(tenths / 10).toFixed(1)}M` : `${Math.round(value / 1_000_000)}M`;
+}
+
 export function formatDollars(value: number): string {
   return `$${cents.format(value)}`;
 }

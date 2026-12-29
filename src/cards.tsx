@@ -10,7 +10,7 @@ import {
   errorText,
   formatAmount,
   formatDollars,
-  formatNumber,
+  formatTokens,
   formatResetCountdown,
   formatResetDay,
   truncateEnd,
@@ -303,7 +303,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
                 {` ${line.label}`}
               </text>
             }
-            right={<text fg={line.color}>{formatNumber(line.value)}</text>}
+            right={<text fg={line.color}>{formatTokens(line.value)}</text>}
           />
         )}
       </For>
