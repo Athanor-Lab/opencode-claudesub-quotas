@@ -75,6 +75,8 @@ const tokens = (input: number, output: number, read: number, write = 0) => ({
 
 const NOW = Date.now();
 const DIRECTORY = "/work/project";
+const OPUS = { providerID: "claude-agent", id: "claude-opus-5-6" };
+const REPLY = { id: "m", type: "assistant", model: OPUS, time: { created: NOW } };
 
 function session(id: string, extra: Record<string, unknown> = {}) {
   return {
@@ -84,7 +86,7 @@ function session(id: string, extra: Record<string, unknown> = {}) {
     time: { created: NOW - 60_000, updated: NOW, idle: NOW },
     location: { directory: DIRECTORY },
     title: id,
-    model: { providerID: "claude-agent", id: "claude-opus-5-6", variant: "high" },
+    model: { ...OPUS, variant: "high" },
     ...extra,
   };
 }
@@ -169,7 +171,7 @@ async function start(
     }
     if (message)
       return {
-        data: [500, 900].map((output) => ({ id: "m", time: { created: NOW }, tokens: { output, reasoning: 0 } })),
+        data: [500, 900].map((output) => ({ ...REPLY, tokens: tokens(0, output, 0) })),
       };
     return { data: sessions[path.split("/").at(-1)!] };
   }
@@ -314,6 +316,15 @@ describe("the column", () => {
     expect(total()).toBe("25K");
   });
 
+  test("after a change of model, tokens keep the price of the model that used them", async () => {
+    const app = await start();
+    const cost = () => card(app.draw(), "Session")[14];
+    expect(cost()).toBe("\u2248 $0.36");
+    // The next step is by a model without a price, and what Opus used still has its own.
+    await app.emit("session.step.started", { sessionID: "root", model: { providerID: "claude-agent", id: "new" } });
+    expect(cost()).toBe("\u2265 $0.21");
+  });
+
   test("shows the plan with a progress bar per limit and amounts in full", async () => {
     const app = await start();
     const words = card(app.draw(), "Claude plan");
@@ -420,8 +431,8 @@ describe("activity", () => {
 
   test("reads what a subagent did in its round before the window was there", async () => {
     const reply = (id: string, created: number, output: number) => ({
+      ...REPLY,
       id,
-      type: "assistant",
       time: { created },
       tokens: tokens(0, output, 0),
     });

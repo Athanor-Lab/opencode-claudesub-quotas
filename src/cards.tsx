@@ -18,6 +18,8 @@ import {
 } from "./format.js";
 import { barCells, EMPTY, effortDots, FULL, PACE, paceCell, ROUND_END, ROUND_START, sparkline } from "./graphics.js";
 import { planStyle, plasmaColor, type RGB } from "./plasma.js";
+import { createEarlierReader } from "./models-reader.js";
+import { splitByModel } from "./models.js";
 import { costOf, costText, countOtherModels, newTokens, sumTokens, type Prices } from "./session.js";
 import type { QuotaRow, QuotaState } from "./types.js";
 
@@ -254,12 +256,20 @@ export function SessionCard(props: { sessionID: string; prices: Prices; fullToke
   }
 
   const subagents = createMemo(() => descendants(data.session, props.sessionID));
+  const earlierOf = createEarlierReader(context.client.message);
+  /** The model that wrote the last reply. The session's own is the one chosen for the next. */
+  const lastModel = (id: string) =>
+    data.session.message.list(id).findLast((message) => message.type === "assistant")?.model ??
+    data.session.get(id)?.model;
   const usage = createMemo(() =>
     [props.sessionID, ...subagents()].flatMap((id) => {
       const session = data.session.get(id);
       if (!session) return [];
-      const { model, tokens, cost } = session;
-      return [{ modelID: model?.id ?? "", modelName: model ? modelName(model) : "", tokens, cost }];
+      const last = lastModel(id);
+      return splitByModel(session, last, last ? earlierOf(session, last) : []).map((used) => ({
+        ...used,
+        modelName: used.model ? modelName(used.model) : "",
+      }));
     }),
   );
   /** " +1" when the subagents used another model. */

@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { renderBoxedPanel, renderPanel } from "./format.js";
-import { CLAUDE_ID, createLimits, type Limits } from "./limits.js";
-import type { QuotaState } from "./types.js";
+import { createLimits, type Limits } from "./limits.js";
+import { CLAUDE_ID, type QuotaState } from "./types.js";
 
 const DEFAULT_INTERVAL_MS = 90_000;
 

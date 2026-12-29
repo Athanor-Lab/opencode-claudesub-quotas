@@ -1,4 +1,5 @@
 import { formatDollars } from "./format.js";
+import { CLAUDE_ID } from "./types.js";
 
 export interface Tokens {
   input: number;
@@ -24,7 +25,7 @@ export interface ModelRef {
 }
 
 export interface SessionUsage {
-  modelID: string;
+  model: ModelRef | undefined;
   modelName: string;
   tokens: Tokens;
   cost: number;
@@ -61,9 +62,9 @@ export function countOtherModels(
   return new Set(others).size;
 }
 
-const modelKey = ({ providerID, id }: ModelRef): string => `${providerID}/${id}`;
+export const modelKey = ({ providerID, id }: ModelRef): string => `${providerID}/${id}`;
 
-const isSameModel = (one: ModelRef, other: ModelRef | undefined): boolean =>
+export const isSameModel = (one: ModelRef, other: ModelRef | undefined): boolean =>
   other !== undefined && modelKey(one) === modelKey(other);
 
 export interface Cost {
@@ -91,7 +92,7 @@ export function costOf(sessions: readonly SessionUsage[], prices: Prices): Cost 
     }
     const used = sumTokens([session]);
     if (used.input + used.output + used.cacheWrite + used.cacheRead === 0) continue;
-    const price = prices.get(session.modelID) ?? prices.get(priceKey(session.modelName));
+    const price = prices.get(session.model?.id ?? "") ?? prices.get(priceKey(session.modelName));
     if (!price) {
       unknown++;
       continue;
@@ -101,10 +102,18 @@ export function costOf(sessions: readonly SessionUsage[], prices: Prices): Cost 
     dollars +=
       used.input * price.input +
       used.output * price.output +
-      used.cacheWrite * price.cacheWrite +
+      used.cacheWrite * cacheWritePrice(session.model, price) +
       used.cacheRead * price.cacheRead;
   }
   return unknown > 0 && known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
+}
+
+/**
+ * Claude Code keeps its cache for an hour, and Anthropic's price for that is twice the input.
+ * The price list only has the one for five minutes. OpenCode doesn't tell them apart.
+ */
+function cacheWritePrice(model: ModelRef | undefined, price: Totals): number {
+  return model?.providerID === CLAUDE_ID ? 2 * price.input : price.cacheWrite;
 }
 
 /** "$8.95", "≈ $8.95" from list prices, or "≥ $8.95" when some price is missing. */

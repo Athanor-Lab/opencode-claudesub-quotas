@@ -1,8 +1,9 @@
 import type { OpenCodeEvent } from "@opencode/client";
 import { createActivityTracker, createReplyWatcher, hasFailed } from "../activity.js";
 import type { LimitsOutput, PricesOutput, SettingsInput } from "../rpc.js";
+import { PAGE_SIZE as PAGE, readEarlierUsage, splitByModel, type ModelUsage } from "../models.js";
 import { roundTokens, type Round } from "../round.js";
-import type { Prices, Tokens } from "../session.js";
+import { isSameModel, modelKey, type Prices, type Tokens } from "../session.js";
 import { DEFAULT_SETTINGS, SETTINGS_EVENT, type QuotaState, type Settings } from "../types.js";
 
 export const STARTUP_MAX_AGE_MS = 5 * 60_000;
@@ -10,7 +11,6 @@ export const REPLY_MIN_AGE_MS = 15_000;
 /** Failed questions in a row before saying that the server part is missing. */
 const PATIENCE = 3;
 const RETRY_S = 5;
-const PAGE = 100;
 const MAX_REPLIES = 34;
 /** Rounds with more messages than this show no tokens. */
 const MAX_ROUND_PAGES = 15;
@@ -58,8 +58,9 @@ type Page<T> = { data: T[]; cursor?: { next?: string } };
 type Message = {
   id: string;
   time: { created: number };
-  model?: ModelRef;
+  model: ModelRef;
   type: string;
+  cost?: number;
   tokens?: Tokens;
 };
 
@@ -81,6 +82,8 @@ export function createStore(host: StoreHost) {
   const prompts = new Map<string, { id: string; createdMs: number }>();
   const replies = new Map<string, number[]>();
   const work = new Map<string, Work>();
+  /** What sessions used before their last change of model, with the last model. */
+  const earlier = new Map<string, { lastKey: string; usage: ModelUsage[] }>();
   /** By integration. Null is a provider that has no limits to show. */
   const limits = new Map<string, QuotaState | null>();
   let prices: Prices = new Map();
@@ -196,6 +199,20 @@ export function createStore(host: StoreHost) {
     }
   }
 
+  /** The model that wrote the last reply. The session's own is the one chosen for the next. */
+  const lastModelOf = (id: string): ModelRef | undefined => answered.get(id) ?? sessions.get(id)?.model;
+
+  async function loadEarlier(id: string): Promise<void> {
+    const session = sessions.get(id);
+    const last = lastModelOf(id);
+    if (!session || !last) return;
+    const path = `/api/session/${id}/message?type=assistant&limit=${PAGE}`;
+    const usage = await readEarlierUsage(session, last, (cursor) =>
+      host.api.get<Page<Message>>(path + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : "&order=desc")),
+    );
+    if (usage) earlier.set(id, { lastKey: modelKey(last), usage });
+  }
+
   function workOf(id: string): Work {
     const known = work.get(id) ?? { isWhole: false, replies: new Map<string, Tokens>() };
     work.set(id, known);
@@ -245,7 +262,7 @@ export function createStore(host: StoreHost) {
   /** The window shows another session, or none. */
   async function open(id: string | undefined, serverKey: string | undefined): Promise<void> {
     if (serverKey !== server) {
-      for (const map of [sessions, answered, prompts, replies, work, limits, turns, running]) map.clear();
+      for (const map of [sessions, answered, prompts, replies, work, earlier, limits, turns, running]) map.clear();
       askedPrices = false;
       server = serverKey;
     }
@@ -267,6 +284,11 @@ export function createStore(host: StoreHost) {
     const shown = descendants(id).filter((agent) => running.has(agent.id) || hasFailed(agent));
     for (const agent of shown) await loadWork(agent);
     if (shown.length > 0) host.changed();
+    for (const item of [id, ...descendants(id).map((agent) => agent.id)]) {
+      if (routed !== id) return;
+      await loadEarlier(item);
+    }
+    host.changed();
   }
 
   /** A turn ended. Reads what it cost, and fetches the limits if it answered a prompt. */
@@ -329,7 +351,11 @@ export function createStore(host: StoreHost) {
         if (session && details.title) session.title = details.title;
         break;
       case "session.step.started":
-        if (details.model) answered.set(id, details.model);
+        if (details.model) {
+          const isChange = !isSameModel(details.model, lastModelOf(id));
+          answered.set(id, details.model);
+          if (isChange && inFamily(id)) void loadEarlier(id).then(() => host.changed());
+        }
         followProvider();
         break;
       case "session.model.selected":
@@ -378,6 +404,12 @@ export function createStore(host: StoreHost) {
     routed: () => routed,
     session: (id: string) => sessions.get(id),
     model: modelOf,
+    /** What a session used, by model. */
+    usage(session: SessionInfo): ModelUsage[] {
+      const last = lastModelOf(session.id);
+      const found = earlier.get(session.id);
+      return splitByModel(session, last, last && found?.lastKey === modelKey(last) ? found.usage : []);
+    },
     isRunning: (id: string) => running.has(id),
     /** Whether the session on screen or one of its subagents is working. */
     busy: () =>

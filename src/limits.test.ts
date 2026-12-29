@@ -2,9 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CLAUDE_ID, createLimits } from "./limits.js";
+import { createLimits } from "./limits.js";
 import type { Credential } from "./providers/types.js";
-import type { FetchResult } from "./types.js";
+import { CLAUDE_ID, type FetchResult } from "./types.js";
 
 const realFetch = globalThis.fetch;
 afterEach(() => void (globalThis.fetch = realFetch));

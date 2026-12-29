@@ -76,25 +76,20 @@ export function sessionCard(store: Store, modelName: ModelName): SessionCard | n
   const session = root ? store.session(root) : undefined;
   if (!root || !session) return null;
 
-  const name = (id: string) => {
-    const model = store.model(id);
-    return model ? modelName(model) : "";
-  };
-  const usage = [session, ...store.descendants(root)].map((item) => ({
-    modelID: store.model(item.id)?.id ?? "",
-    modelName: name(item.id),
-    tokens: item.tokens,
-    cost: item.cost,
+  const model = store.model(root);
+  const usage = [session, ...store.descendants(root)].flatMap(store.usage).map((used) => ({
+    ...used,
+    modelName: used.model ? modelName(used.model) : "",
   }));
   const totals = sumTokens(usage);
   const subagents = store.descendants(root).map(({ id, tokens }) => ({ model: store.model(id), tokens }));
-  const others = countOtherModels(store.model(root), subagents);
+  const others = countOtherModels(model, subagents);
   const cost = costOf(usage, store.prices());
   const replies = store.replies(root);
   return {
-    model: name(root) || null,
+    model: model ? modelName(model) : null,
     otherModels: others > 0 ? `+${others}` : null,
-    effort: effortOf(store.model(root)),
+    effort: effortOf(model),
     tokens: [
       { label: "Input", value: formatTokens(totals.input, store.fullTokens()) },
       { label: "Output", value: formatTokens(totals.output, store.fullTokens()) },

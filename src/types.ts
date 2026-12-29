@@ -1,6 +1,9 @@
 /** The server part's RPC, also named by windows that can't load its definition. */
 export const RPC_ID = "opencode-claudesub-quotas";
 
+/** The provider that signs in through Claude Code. Its limits come with Claude Code's own login. */
+export const CLAUDE_ID = "claude-agent";
+
 /** The event the server part sends when a setting changes. */
 export const SETTINGS_EVENT = `rpc.${RPC_ID}.settings`;
 

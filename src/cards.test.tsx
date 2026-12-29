@@ -133,6 +133,37 @@ describe("Session", () => {
     expect(used).not.toContain(text.feedback.success.base.toInts().join());
   });
 
+  test("after a change of model, tokens keep the price of the model that used them", async () => {
+    const context = createContext();
+    const prices = parsePrices("claude-opus-5-6\t0.000004\t0.00002\t0.000005\t2E-7\nhaiku\t1E-7\t5E-7\t1.25E-7\t1E-8");
+    const reply = (id: string, created: number, used: object) => ({
+      id: `${created}`,
+      type: "assistant",
+      model: { id, providerID: "claude-agent" },
+      time: { created },
+      tokens: used,
+    });
+    const written = [reply("opus", 1, tokens(0, 1_000_000)), reply("haiku", 2, tokens(0, 1_000_000))];
+    context.stored["main"] = written.slice(0, 1) as never;
+    // Another model was chosen, and Opus still wrote everything.
+    const haiku = { id: "haiku", providerID: "claude-agent" };
+    context.addSession({ id: "main", model: haiku, tokens: tokens(0, 1_000_000), messages: written.slice(0, 1) });
+    const { rows } = await draw(context, () => <SessionCard sessionID="main" prices={prices} fullTokens={false} />);
+    const cost = async () =>
+      (await rows())
+        .find((text) => text.startsWith("$"))!
+        .split(" ")
+        .at(-1);
+    await Bun.sleep(20);
+    expect(await cost()).toBe("$20.00");
+
+    context.stored["main"] = written as never;
+    context.addSession({ id: "main", model: haiku, tokens: tokens(0, 2_000_000), messages: written });
+    await rows();
+    await Bun.sleep(20);
+    expect(await cost()).toBe("$20.50");
+  });
+
   test("draws the replies once there are two", async () => {
     const context = createContext();
     const reply = (output: number) => ({ type: "assistant", tokens: tokens(0, output), time: { created: 0 } });

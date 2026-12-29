@@ -3,8 +3,8 @@ import { barCells, effortDots, sparkline } from "./graphics.js";
 import { costOf, newTokens, parsePrices, sumTokens } from "./session.js";
 
 const PRICES = parsePrices("claude-opus-5-6\t0.000004\t0.00002\t0.000005\t2E-7\nbroken\tx\n");
-const usage = (modelName: string, cost = 0, modelID = "opus") => ({
-  modelID,
+const usage = (modelName: string, cost = 0, id = "opus", providerID = "anthropic") => ({
+  model: { id, providerID },
   modelName,
   cost,
   tokens: { input: 1_000_000, output: 600_000, reasoning: 400_000, cache: { read: 10_000_000, write: 200_000 } },
@@ -27,6 +27,10 @@ test("costOf estimates plan sessions and keeps reported costs", () => {
   expect(costOf([usage("Claude Opus 5.6")], PRICES)).toEqual({ dollars: 27, estimated: true, isPartial: false });
   expect(costOf([usage("GPT", 1.5)], PRICES)).toEqual({ dollars: 1.5, estimated: false, isPartial: false });
   expect(costOf([usage("Unknown")], PRICES)).toBeNull();
+});
+
+test("costOf counts what Claude Code caches as kept for an hour, which costs twice the input", () => {
+  expect(costOf([usage("Claude Opus 5.6", 0, "opus", "claude-agent")], PRICES)?.dollars).toBeCloseTo(27.6);
 });
 
 test("costOf finds a price by the model's ID before its name", () => {

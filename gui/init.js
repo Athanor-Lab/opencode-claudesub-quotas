@@ -1,6 +1,7 @@
 // Built from src/gui by `bun run build:gui`. Don't edit.
 // src/types.ts
 var RPC_ID = "opencode-claudesub-quotas";
+var CLAUDE_ID = "claude-agent";
 var SETTINGS_EVENT = `rpc.${RPC_ID}.settings`;
 var DEFAULT_SETTINGS = { fullTokens: false };
 
@@ -317,16 +318,19 @@ function costOf(sessions, prices) {
     const used = sumTokens([session]);
     if (used.input + used.output + used.cacheWrite + used.cacheRead === 0)
       continue;
-    const price = prices.get(session.modelID) ?? prices.get(priceKey(session.modelName));
+    const price = prices.get(session.model?.id ?? "") ?? prices.get(priceKey(session.modelName));
     if (!price) {
       unknown++;
       continue;
     }
     known++;
     estimated = true;
-    dollars += used.input * price.input + used.output * price.output + used.cacheWrite * price.cacheWrite + used.cacheRead * price.cacheRead;
+    dollars += used.input * price.input + used.output * price.output + used.cacheWrite * cacheWritePrice(session.model, price) + used.cacheRead * price.cacheRead;
   }
   return unknown > 0 && known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
+}
+function cacheWritePrice(model, price) {
+  return model?.providerID === CLAUDE_ID ? 2 * price.input : price.cacheWrite;
 }
 function costText({ dollars, estimated, isPartial }) {
   return `${isPartial ? "≥ " : estimated ? "≈ " : ""}${formatDollars(dollars)}`;
@@ -362,25 +366,20 @@ function sessionCard(store, modelName) {
   const session = root ? store.session(root) : undefined;
   if (!root || !session)
     return null;
-  const name = (id) => {
-    const model = store.model(id);
-    return model ? modelName(model) : "";
-  };
-  const usage = [session, ...store.descendants(root)].map((item) => ({
-    modelID: store.model(item.id)?.id ?? "",
-    modelName: name(item.id),
-    tokens: item.tokens,
-    cost: item.cost
+  const model = store.model(root);
+  const usage = [session, ...store.descendants(root)].flatMap(store.usage).map((used) => ({
+    ...used,
+    modelName: used.model ? modelName(used.model) : ""
   }));
   const totals = sumTokens(usage);
   const subagents = store.descendants(root).map(({ id, tokens }) => ({ model: store.model(id), tokens }));
-  const others = countOtherModels(store.model(root), subagents);
+  const others = countOtherModels(model, subagents);
   const cost = costOf(usage, store.prices());
   const replies = store.replies(root);
   return {
-    model: name(root) || null,
+    model: model ? modelName(model) : null,
     otherModels: others > 0 ? `+${others}` : null,
-    effort: effortOf(store.model(root)),
+    effort: effortOf(model),
     tokens: [
       { label: "Input", value: formatTokens(totals.input, store.fullTokens()) },
       { label: "Output", value: formatTokens(totals.output, store.fullTokens()) },
@@ -527,12 +526,57 @@ function clockKey(state, now) {
   return [card.age, card.error, card.reset?.left, ...card.rows.map((row) => row.reset)].join("|");
 }
 
+// src/models.ts
+var PAGE_SIZE = 100;
+async function readEarlierUsage(session, last, readPage) {
+  const usage = new Map;
+  let cursor;
+  do {
+    const page = await readPage(cursor);
+    if (!page)
+      return null;
+    for (const { model, time, tokens, cost = 0 } of page.data) {
+      if (time.created < session.time.created)
+        return [...usage.values()];
+      if (!tokens || isSameModel(model, last))
+        continue;
+      const known = usage.get(modelKey(model)) ?? { model, tokens: NONE, cost: 0 };
+      usage.set(modelKey(model), { model, tokens: combine(known.tokens, tokens, 1), cost: known.cost + cost });
+    }
+    cursor = page.cursor?.next ?? undefined;
+  } while (cursor);
+  return [...usage.values()];
+}
+function splitByModel(session, last, earlier) {
+  let { tokens, cost } = session;
+  for (const usage of earlier) {
+    tokens = combine(tokens, usage.tokens, -1);
+    cost -= usage.cost;
+  }
+  const { input, output, reasoning, cache } = tokens;
+  if (Math.min(input, output, reasoning, cache.read, cache.write) < 0)
+    return [{ model: last, ...pick(session) }];
+  return [...earlier, { model: last, tokens, cost: cost < 0.000000001 ? 0 : cost }];
+}
+var NONE = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+var pick = ({ tokens, cost }) => ({ tokens, cost });
+function combine(left, right, sign) {
+  return {
+    input: left.input + sign * right.input,
+    output: left.output + sign * right.output,
+    reasoning: left.reasoning + sign * right.reasoning,
+    cache: {
+      read: left.cache.read + sign * right.cache.read,
+      write: left.cache.write + sign * right.cache.write
+    }
+  };
+}
+
 // src/gui/store.ts
 var STARTUP_MAX_AGE_MS = 5 * 60000;
 var REPLY_MIN_AGE_MS = 15000;
 var PATIENCE = 3;
 var RETRY_S = 5;
-var PAGE = 100;
 var MAX_REPLIES = 34;
 var MAX_ROUND_PAGES = 15;
 var EMPTY = { name: "Limits", rows: [], plan: null, fetchedAtMs: null, error: null };
@@ -544,6 +588,7 @@ function createStore(host) {
   const prompts = new Map;
   const replies = new Map;
   const work = new Map;
+  const earlier = new Map;
   const limits = new Map;
   let prices = new Map;
   let askedPrices = false;
@@ -587,12 +632,12 @@ function createStore(host) {
   }
   async function loadDescendants(id) {
     const children = [];
-    let path = `/api/session?parentID=${id}&order=asc&limit=${PAGE}`;
+    let path = `/api/session?parentID=${id}&order=asc&limit=${PAGE_SIZE}`;
     while (path) {
       const page = await host.api.get(path);
       children.push(...page?.data ?? []);
-      const next = page?.data.length === PAGE ? page.cursor?.next : undefined;
-      path = next ? `/api/session?limit=${PAGE}&cursor=${encodeURIComponent(next)}` : "";
+      const next = page?.data.length === PAGE_SIZE ? page.cursor?.next : undefined;
+      path = next ? `/api/session?limit=${PAGE_SIZE}&cursor=${encodeURIComponent(next)}` : "";
     }
     for (const child of children)
       sessions.set(child.id, child);
@@ -635,14 +680,14 @@ function createStore(host) {
     const { busy, created, updated } = agent.time;
     const round = { startMs: busy ?? created, endMs: updated };
     const messages = [];
-    let path = `/api/session/${agent.id}/message?order=desc&limit=${PAGE}`;
+    let path = `/api/session/${agent.id}/message?order=desc&limit=${PAGE_SIZE}`;
     for (let count = 0;count < MAX_ROUND_PAGES && path; count++) {
       const page = await host.api.get(path);
       if (!page)
         return;
       messages.push(...page.data);
       const next = page.cursor?.next;
-      path = next ? `/api/session/${agent.id}/message?limit=${PAGE}&cursor=${encodeURIComponent(next)}` : "";
+      path = next ? `/api/session/${agent.id}/message?limit=${PAGE_SIZE}&cursor=${encodeURIComponent(next)}` : "";
       if (!roundTokens(messages, round, !path))
         continue;
       for (const { id, type, time, tokens } of messages)
@@ -651,6 +696,17 @@ function createStore(host) {
       mine.isWhole = true;
       return;
     }
+  }
+  const lastModelOf = (id) => answered.get(id) ?? sessions.get(id)?.model;
+  async function loadEarlier(id) {
+    const session = sessions.get(id);
+    const last = lastModelOf(id);
+    if (!session || !last)
+      return;
+    const path = `/api/session/${id}/message?type=assistant&limit=${PAGE_SIZE}`;
+    const usage = await readEarlierUsage(session, last, (cursor) => host.api.get(path + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : "&order=desc")));
+    if (usage)
+      earlier.set(id, { lastKey: modelKey(last), usage });
   }
   function workOf(id) {
     const known = work.get(id) ?? { isWhole: false, replies: new Map };
@@ -695,7 +751,7 @@ function createStore(host) {
   }
   async function open(id, serverKey) {
     if (serverKey !== server) {
-      for (const map of [sessions, answered, prompts, replies, work, limits, turns, running])
+      for (const map of [sessions, answered, prompts, replies, work, earlier, limits, turns, running])
         map.clear();
       askedPrices = false;
       server = serverKey;
@@ -721,6 +777,12 @@ function createStore(host) {
       await loadWork(agent);
     if (shown.length > 0)
       host.changed();
+    for (const item of [id, ...descendants(id).map((agent) => agent.id)]) {
+      if (routed !== id)
+        return;
+      await loadEarlier(item);
+    }
+    host.changed();
   }
   async function settle(event, id) {
     const session = await loadSession(id);
@@ -786,8 +848,12 @@ function createStore(host) {
           session.title = details.title;
         break;
       case "session.step.started":
-        if (details.model)
+        if (details.model) {
+          const isChange = !isSameModel(details.model, lastModelOf(id));
           answered.set(id, details.model);
+          if (isChange && inFamily(id))
+            loadEarlier(id).then(() => host.changed());
+        }
         followProvider();
         break;
       case "session.model.selected":
@@ -833,6 +899,11 @@ function createStore(host) {
     routed: () => routed,
     session: (id) => sessions.get(id),
     model: modelOf,
+    usage(session) {
+      const last = lastModelOf(session.id);
+      const found = earlier.get(session.id);
+      return splitByModel(session, last, last && found?.lastKey === modelKey(last) ? found.usage : []);
+    },
     isRunning: (id) => running.has(id),
     busy: () => routed !== undefined && [routed, ...descendants(routed).map((item) => item.id)].some((id) => running.has(id)),
     lastPromptMs: (id) => prompts.get(id)?.createdMs ?? Infinity,
