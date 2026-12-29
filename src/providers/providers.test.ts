@@ -124,6 +124,33 @@ test("balances keep their currency and their scale", async () => {
   expect(await show("poe", { current_balance: { current_point_balance: 900 } }, OAUTH)).toEqual(["Points left 900 points"]);
 });
 
+test("smaller services", async () => {
+  expect(await show("huggingface", { credits: { balanceUsd: 12.4, balances: [] } })).toEqual(["Credits left $12.40"]);
+  expect(await show("huggingface", { credits: 403 })).toEqual([]);
+  expect(await show("helicone", { balance: { data: { balance: 12.4 }, error: null } })).toEqual(["Credits left $12.40"]);
+  expect(await show("edenai", { credits: { credits: -1, available: 9 } })).toEqual(["Credits left $9.00"]);
+  expect(await show("aimlapi", { billing: { current_balance: 12.4, currency: "USD" } })).toEqual(["Credits left $12.40"]);
+  expect(await show("kilo", { balance: { balance: 0 } })).toEqual(["Credits left $0.00"]);
+  expect(await show("ofox", { balance: { balance: 42.1357, currency: "USD" } })).toEqual(["Credits left $42.14"]);
+  expect(await show("aiand", { balance: { balance: "42.75000000", currency: "usd" } })).toEqual(["Credits left $42.75"]);
+  expect(await show("abliteration-ai", { credits: { data: { total_credits: 100, total_usage: 57.8 } } })).toEqual(["Credits left $42.20"]);
+  expect(await show("abliteratedllm", { balance: { available_usd: "12.34", key_daily_cap_usd: "10", key_daily_spent_usd: "5.0" } })).toEqual(["Credits left $12.34", "Key limit, daily 50%"]);
+  expect(await show("hopper", { balance: { credits_remaining_usd: 24.813205 } })).toEqual(["Credits left $24.81"]);
+  expect(await show("kenari", { balance: { available_micro_idr: 24_500_000 } })).toEqual(["Credits left IDR 24.50"]);
+  expect(await show("kunavo", { balance: { available_usd: 9.44, api_key: { monthly_limit: { limit_usd: 50, spent_usd: 12.5, resets_at: SOON } } } })).toEqual(["Credits left $9.44", "Key limit, monthly 25% reset"]);
+  expect(await show("pareto", { balance: { currency: "USD", balance: "-1.5", spend_month: "3.98" } })).toEqual(["Credits left -$1.50", "Spent this month $3.98"]);
+  expect(await show("primalabs", { credits: { cap_usd: 25, spent_usd: 7.5, balance_usd: 17.5 } })).toEqual(["Credits left $17.50", "Spending limit 30%"]);
+  expect(await show("primalabs", { credits: { cap_usd: null, spent_usd: 7.5, balance_usd: null } })).toEqual(["Spent $7.50"]);
+  expect(await show("stepfun", { "api.stepfun.com": { balance: 12.5 } })).toEqual(["Credits left 12.5 credits"]);
+});
+
+test("Cloudflare needs the account, and answers in cents", async () => {
+  const account: Credential = { type: "key", key: "secret-key", metadata: { accountId: "acc/1" } };
+  expect(await show("cloudflare-ai-gateway", { "accounts/acc%2F1/": { result: { balance: 1250.5 } } }, account)).toEqual(["Credits left $12.51"]);
+  delete process.env["CLOUDFLARE_ACCOUNT_ID"];
+  expect(await show("cloudflare-ai-gateway", {})).toEqual([]);
+});
+
 test("a refused key, an unknown answer and a broken service are told apart", async () => {
   expect(await show("deepseek", { balance: 401 })).toBe("expired");
   expect(await show("deepseek", { balance: { hello: 1 } })).toBe("format");

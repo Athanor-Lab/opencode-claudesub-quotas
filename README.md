@@ -60,13 +60,15 @@ The card uses the sign-in you already have in OpenCode. There is nothing else to
 | Shows | Providers |
 | --- | --- |
 | Limits of a plan | Claude, ChatGPT, GitHub Copilot, SuperGrok, GLM Coding Plan (Z.ai and Zhipu), Kimi Code, MiniMax Token Plan, Mistral, Synthetic, Chutes, NanoGPT, Ollama Cloud, OpenCode Go, ClinePass, LLM Gateway DevPass, Neuralwatt |
-| Credits or points left | OpenRouter, Vercel AI Gateway, DeepSeek, Moonshot AI, SiliconFlow (China), Novita AI, Venice AI, Poe, and Chutes or NanoGPT without a plan |
+| Credits or points left | OpenRouter, Vercel AI Gateway, DeepSeek, Moonshot AI, SiliconFlow (China), Novita AI, Venice AI, Poe, Cloudflare AI Gateway, Hugging Face, StepFun, Helicone, Eden AI, AI/ML API, Kilo Gateway, Ofox, ai&, abliteration.ai, AbliteratedLLM, Hopper, Kenari, Kunavo, Pareto Inference, PrimaLabs, and Chutes or NanoGPT without a plan |
 
 ChatGPT and SuperGrok need the sign-in with the subscription, not an API key.
 
 Left out on purpose:
 
-- **Perplexity, Alibaba, StepFun, Xiaomi, Windsurf, GitLab Duo**: they show the limits only on their website.
+- **OpenAI, Anthropic, Gemini, Groq, Azure and Bedrock with an API key**: a normal key can't read the balance.
+- **Perplexity, Alibaba, Xiaomi, StepFun's Step Plan, Windsurf, GitLab Duo**: they show the limits only on their website.
+- **DeepInfra, AIHubMix, 302.AI, Fireworks and a few others**: they have an endpoint, but its amounts or its shape aren't documented well enough to show a number.
 - **Google Antigravity**: its terms forbid other tools from using its login.
 - **Google AI plan in other apps**: a trial that ends on 2027-01-09.
 - **Cursor, Kiro, Factory**: OpenCode can't sign in to them.
@@ -77,7 +79,7 @@ The server part asks OpenCode for the saved credential and sends it only to that
 
 Limits are fetched when you open a session, when you change provider and after each of your prompts. All the open windows share the same request.
 
-Only some of these services document their endpoint: Mistral, Poe, Chutes, NanoGPT, Ollama Cloud, LLM Gateway, Neuralwatt and the ones with credits. The others are what their own apps use, so they can change without notice.
+Only some of these services document their endpoint: Mistral, Poe, Chutes, NanoGPT, Ollama Cloud, LLM Gateway, Neuralwatt and most of the ones with credits. The others are what their own apps use, so they can change without notice.
 
 Claude was checked with a real plan. Every other provider was checked with a false key, which each one refused as expected, and with example answers taken from its documentation or from its own client. DeepSeek didn't answer at all during the check.
 

@@ -1,5 +1,31 @@
-import { amount, get, isObject, limit, list, number, object, share, text, title } from "./helpers.js";
-import type { Connector } from "./types.js";
+import { amount, get, isObject, limit, list, number, object, share, text, title, type Json } from "./helpers.js";
+import type { QuotaRow } from "../types.js";
+import type { Connector, Credential } from "./types.js";
+
+/** A service with one address that answers with its balance. No rows means that the answer wasn't the expected one. */
+function simple(id: string | readonly string[], name: string, url: string, rows: (body: Json) => QuotaRow[], mayRefuse = false): Connector {
+  return {
+    ids: typeof id === "string" ? [id] : id,
+    name,
+    sources: [
+      {
+        request: (credential) => get(url, credential),
+        read: (body) => {
+          const found = isObject(body) ? rows(body) : [];
+          return found.length > 0 ? { rows: found } : null;
+        },
+        mayRefuse,
+      },
+    ],
+  };
+}
+
+const left = (value: unknown, unit = "USD", scale = 1): QuotaRow[] => {
+  const balance = number(value);
+  return amount("Credits left", balance === null ? null : balance / scale, unit);
+};
+
+const cloudflareAccount = (credential: Credential) => text(credential.metadata?.["accountId"]) ?? process.env["CLOUDFLARE_ACCOUNT_ID"];
 
 /** Services paid by use, where the key used for the models can also read the balance. Checked on 2026-12-29. */
 export const KEYS: Connector[] = [
@@ -145,4 +171,69 @@ export const KEYS: Connector[] = [
       },
     ],
   },
+  {
+    ids: ["cloudflare-ai-gateway"],
+    name: "Cloudflare",
+    sources: [
+      {
+        request: (credential) => {
+          const account = cloudflareAccount(credential);
+          if (!account) return null;
+          return get(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(account)}/ai-gateway/billing/credit-balance`, credential);
+        },
+        read: (body) => {
+          const cents = number(object(object(body)["result"])["balance"]);
+          return cents === null ? null : { rows: left(cents, "USD", 100) };
+        },
+        // Tokens need a permission for this.
+        mayRefuse: true,
+      },
+    ],
+  },
+  {
+    ids: ["stepfun-ai", "stepfun"],
+    name: "StepFun",
+    sources: [
+      {
+        request: (credential, id) => get(`https://api.stepfun.${id === "stepfun" ? "com" : "ai"}/v1/accounts`, credential),
+        // Its documentation doesn't say in which currency.
+        read: (body) => (number(object(body)["balance"]) === null ? null : { rows: left(object(body)["balance"], "credits") }),
+      },
+    ],
+  },
+  simple("huggingface", "Hugging Face", "https://huggingface.co/api/settings/billing/credits", (body) => left(body["balanceUsd"]), true),
+  simple("helicone", "Helicone", "https://api.helicone.ai/v1/credits/balance", (body) => left(object(body["data"])["balance"])),
+  simple("edenai", "Eden AI", "https://api.edenai.run/v3/credits", (body) => left(body["available"] ?? body["credits"]), true),
+  simple("aimlapi", "AI/ML API", "https://api.aimlapi.com/v2/billing", (body) => left(body["current_balance"], currencyOf(body))),
+  simple("kilo", "Kilo Gateway", "https://api.kilo.ai/api/profile/balance", (body) => left(body["balance"])),
+  simple("ofox", "Ofox", "https://api.ofox.ai/v1/user/balance", (body) => left(body["balance"], currencyOf(body))),
+  simple("aiand", "ai&", "https://api.aiand.com/v1/billing/balance", (body) => left(body["balance"], currencyOf(body))),
+  simple("abliteration-ai", "abliteration.ai", "https://api.abliteration.ai/v1/credits", (body) => {
+    const [total, used] = [number(object(body["data"])["total_credits"]), number(object(body["data"])["total_usage"])];
+    return total === null || used === null ? [] : left(total - used);
+  }),
+  simple("abliteratedllm", "AbliteratedLLM", "https://api.abliteratedllm.dev/v1/balance", (body) => [
+    ...left(body["available_usd"]),
+    ...limit("Key limit, daily", share(number(body["key_daily_spent_usd"]), number(body["key_daily_cap_usd"]))),
+  ]),
+  simple("hopper", "Hopper", "https://api.withhopper.com/v1/balance", (body) => left(body["credits_remaining_usd"])),
+  // In millionths of a rupiah.
+  simple("kenari", "Kenari", "https://kenari.id/v1/account/balance", (body) => left(body["available_micro_idr"], "IDR", 1_000_000), true),
+  simple("kunavo", "Kunavo", "https://api.kunavo.com/v1/balance", (body) => {
+    const key = object(object(body["api_key"])["monthly_limit"]);
+    return [...left(body["available_usd"]), ...limit("Key limit, monthly", share(number(key["spent_usd"]), number(key["limit_usd"])), key["resets_at"])];
+  }),
+  simple("pareto", "Pareto Inference", "https://api.paretoinference.com/v1/balance", (body) => [
+    ...left(body["balance"], currencyOf(body)),
+    ...amount("Spent this month", number(body["spend_month"]), currencyOf(body), false),
+  ]),
+  simple("primalabs", "PrimaLabs", "https://api.primalabs.ai/v1/credits", (body) => [
+    ...left(body["balance_usd"]),
+    ...limit("Spending limit", share(number(body["spent_usd"]), number(body["cap_usd"]))),
+    ...(number(body["cap_usd"]) === null ? amount("Spent", number(body["spent_usd"]), "USD", false) : []),
+  ]),
 ];
+
+function currencyOf(body: Json): string {
+  return text(body["currency"])?.toUpperCase() ?? "USD";
+}
