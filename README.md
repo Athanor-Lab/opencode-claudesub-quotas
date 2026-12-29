@@ -44,7 +44,7 @@ A limit says 0% only when it isn't used at all and 100% only when it is used up.
 
 The plan comes from the login Claude Code saved, which still uses the names from before October 30, 2026: Max 20x is shown as Ultra and Max 5x as Max. It is left out with `CLAUDE_CODE_OAUTH_TOKEN`.
 
-**Session** adds up the tokens of the open session and the subagents below it. `+1` after the model means that the subagents also used another one. Tokens are shortened to thousands (`107K`) and millions (`6.4M`), unless you choose all the digits with `/quota-tokens`. Output includes reasoning, and the chart shows it for the last replies, with the longest one written below. The total, here and for each subagent, leaves out cache reads: every step reads the whole conversation again, so they add up to many times its size. On a Claude plan OpenCode reports no cost, so the card estimates it from the list prices in `~/.claude/pricing.tsv`, one model per line with tab-separated dollars per token:
+**Session** adds up the tokens of the open session and the subagents below it. `+1` after the model means that the subagents also used another one. Tokens are shortened to thousands (`7.7K`, `107K`) and millions (`6.4M`), unless you choose all the digits with `/quota-tokens`. Output includes reasoning, and the chart shows it for the last replies, with the longest one written below. The total, here and for each subagent, leaves out cache reads: every step reads the whole conversation again, so they add up to many times its size. On a Claude plan OpenCode reports no cost, so the card estimates it from the list prices in `~/.claude/pricing.tsv`, one model per line with tab-separated dollars per token:
 
 ```text
 claude-opus-5-6	0.000004	0.00002	0.000005	0.0000002

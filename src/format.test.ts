@@ -20,7 +20,8 @@ test("writes numbers in English, whatever the terminal speaks", () => {
 test("shortens tokens to thousands and millions", () => {
   const shown = (values: number[]) => values.map((value) => formatTokens(value, false));
   expect(shown([0, 7, 999])).toEqual(["0", "7", "999"]);
-  expect(shown([1_000, 1_499, 1_500, 107_300, 999_499])).toEqual(["1K", "1K", "2K", "107K", "999K"]);
+  expect(shown([1_000, 1_499, 7_663, 9_949])).toEqual(["1.0K", "1.5K", "7.7K", "9.9K"]);
+  expect(shown([9_950, 9_999, 10_000, 10_499, 107_300, 999_499])).toEqual(["10K", "10K", "10K", "10K", "107K", "999K"]);
   expect(shown([999_500, 999_950, 1_000_000, 6_440_000, 33_400_000])).toEqual([
     "1.0M",
     "1.0M",

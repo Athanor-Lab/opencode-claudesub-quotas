@@ -74,7 +74,7 @@ describe("Session", () => {
     };
     expect(await inputOf("agent")).toBe("230");
     expect(await inputOf("helper")).toBe("30");
-    expect(await inputOf("main")).toBe("1K");
+    expect(await inputOf("main")).toBe("1.2K");
   });
 
   test("a subagent without a price doesn't hide the cost of the others", async () => {

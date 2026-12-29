@@ -192,11 +192,13 @@ function group(digits) {
 function formatTokens(value, isFull) {
   if (isFull || value < 1000)
     return formatNumber(value);
-  const thousands = Math.round(value / 1000);
-  if (thousands < 1000)
-    return `${thousands}K`;
-  const tenths = Math.round(value / 1e5);
-  return tenths < 1000 ? `${(tenths / 10).toFixed(1)}M` : `${Math.round(value / 1e6)}M`;
+  if (value < 9950)
+    return `${(Math.round(value / 100) / 10).toFixed(1)}K`;
+  if (value < 999500)
+    return `${Math.round(value / 1000)}K`;
+  if (value < 99950000)
+    return `${(Math.round(value / 1e5) / 10).toFixed(1)}M`;
+  return `${Math.round(value / 1e6)}M`;
 }
 function formatDollars(value) {
   return `$${formatCents(value)}`;

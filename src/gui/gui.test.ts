@@ -289,7 +289,7 @@ describe("the column", () => {
       "Input",
       "20K",
       "Output",
-      "4K",
+      "4.0K",
       "Cache write",
       "600",
       "Total",
@@ -419,7 +419,7 @@ describe("activity", () => {
     expect(words).toContain("Writing the reply");
     expect(words).toContain("~125 tok");
     expect(words).toContain("notes/a.txt");
-    expect(words).toContain("~2K tok");
+    expect(words).toContain("~2.0K tok");
     // It has already finished.
     expect(words).not.toContain("Review the change");
 
@@ -432,7 +432,7 @@ describe("activity", () => {
       app.emit("session.step.ended", { sessionID: "child", assistantMessageID: id, tokens: tokens(0, output, 900) });
     await steps("msg_a", 1_200);
     await steps("msg_b", 300);
-    expect(card(app.draw(), "Activity")).toContain("2K tok");
+    expect(card(app.draw(), "Activity")).toContain("1.5K tok");
     const row = all(app.draw()).find((item) => item.props["key"] === "agent-child")!;
     row.props["onPress"]();
     expect(app.opened).toEqual([{ sessionId: "child", server: "local" }]);
@@ -456,7 +456,7 @@ describe("activity", () => {
     const app = await start({ working: { child: messages.toReversed() }, busyMs: NOW - 9_000 });
     const words = card(app.draw(), "Activity");
     expect(words).toContain("general \u00b7 working");
-    expect(words).toContain("7K tok");
+    expect(words).toContain("7.0K tok");
     // Only as far back as it needs to.
     expect(app.pages).toEqual(["child 0", "child 2"]);
   });
