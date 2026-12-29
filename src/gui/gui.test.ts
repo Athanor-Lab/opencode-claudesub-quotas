@@ -28,6 +28,11 @@ describe("the desktop bundle", () => {
     const plugin = Bun.TOML.parse(await readFile(join(ROOT, "gui", "plugin.toml"), "utf-8"));
     expect(plugin).toMatchObject({ capabilities: ["server-rpc"], stores: [{ name: "column-hidden" }] });
   });
+
+  test("has the version of the package", async () => {
+    const { version } = JSON.parse(await readFile(join(ROOT, "package.json"), "utf-8"));
+    expect(Bun.TOML.parse(await readFile(join(ROOT, "gui", "plugin.toml"), "utf-8"))).toMatchObject({ version });
+  });
 });
 
 interface Node {

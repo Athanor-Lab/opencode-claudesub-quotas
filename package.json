@@ -1,6 +1,6 @@
 {
   "name": "opencode-claudesub-quotas",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Plan limits and balances of your AI providers in the OpenCode sidebar",
   "license": "SEE LICENSE IN LICENSE.md",
   "repository": "github:Athanor-Lab/opencode-claudesub-quotas",
