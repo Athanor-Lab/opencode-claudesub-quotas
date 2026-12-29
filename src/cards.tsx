@@ -6,12 +6,14 @@ import type { JSX } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
 import { descendants } from "./family.js";
 import {
+  columnsOf,
   errorText,
   formatAmount,
   formatDollars,
   formatNumber,
   formatResetCountdown,
   formatResetDay,
+  truncateEnd,
 } from "./format.js";
 import { barCells, EMPTY, effortDots, FULL, ROUND_END, ROUND_START, sparkline } from "./graphics.js";
 import { planStyle, plasmaColor, type RGB } from "./plasma.js";
@@ -51,6 +53,15 @@ export function Row(props: { left: JSX.Element; right: JSX.Element }) {
       {props.right}
     </box>
   );
+}
+
+/** The columns left of a row's right text, which always fits whole. Also an empty text takes one. */
+export function roomBeside(right: string, width: number): number {
+  return width - columnsOf(right) - 1;
+}
+
+function fitLeft(left: string, right: string, width: number): string {
+  return truncateEnd(left, roomBeside(right, width));
 }
 
 /** A pill that fills from green to yellow to red. Both ends stay round at any percentage. */
@@ -134,6 +145,9 @@ function PlanName(props: { plan: string; isClaude: boolean }) {
   );
 }
 
+/** Leaves room for "Plan" and the symbol. */
+const fitPlan = (plan: string) => truncateEnd(plan, WIDTH - "Plan ".length - 2);
+
 export function PlanCard(props: { state: QuotaState; now: number }) {
   const context = usePlugin();
   const label = () => labelColor(context.theme);
@@ -147,6 +161,10 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
     const [first, ...others] = props.state.rows.filter((row) => row.percent !== null);
     return first?.resetsAt && others.every((row) => row.resetsAt === first.resetsAt) ? first.resetsAt : null;
   });
+  const countdownOf = (row: QuotaRow) =>
+    sharedReset() || !row.resetsAt ? "" : ` \u21bb ${formatResetCountdown(row.resetsAt, props.now)}`;
+  const valueOf = (row: QuotaRow) =>
+    row.percent === null ? (row.amount ? formatAmount(row.amount) : "") : `${Math.round(row.percent)}%`;
   // Being rate limited doesn't matter while the numbers are recent.
   const error = createMemo(() => {
     const { error: reason, fetchedAtMs } = props.state;
@@ -158,7 +176,7 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
       <Show when={props.state.plan}>
         {(plan) => (
           <box paddingBottom={1}>
-            <Row left={<text fg={label()}>Plan</text>} right={<PlanName plan={plan()} isClaude={props.state.name === "Claude"} />} />
+            <Row left={<text fg={label()}>Plan</text>} right={<PlanName plan={fitPlan(plan())} isClaude={props.state.name === "Claude"} />} />
           </box>
         )}
       </Show>
@@ -168,15 +186,13 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
             <Row
               left={
                 <text fg={context.theme.text.base}>
-                  {row.label}
-                  <span style={{ fg: label() }}>
-                    {sharedReset() || !row.resetsAt ? "" : ` \u21bb ${formatResetCountdown(row.resetsAt, props.now)}`}
-                  </span>
+                  {fitLeft(row.label, countdownOf(row) + valueOf(row), WIDTH)}
+                  <span style={{ fg: label() }}>{countdownOf(row)}</span>
                 </text>
               }
               right={
                 <text fg={percentColor(row)}>
-                  <b>{row.percent === null ? (row.amount ? formatAmount(row.amount) : "") : `${Math.round(row.percent)}%`}</b>
+                  <b>{valueOf(row)}</b>
                 </text>
               }
             />
@@ -198,7 +214,9 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
       </Show>
       <Show when={error()}>
         {(reason) => (
-          <text fg={context.theme.text.feedback.warning.base}>{errorText({ name: props.state.name, error: reason() })}</text>
+          <text fg={context.theme.text.feedback.warning.base}>
+            {truncateEnd(errorText({ name: props.state.name, error: reason() }), WIDTH)}
+          </text>
         )}
       </Show>
       <Show when={!props.state.error && props.state.rows.length === 0}>
@@ -216,6 +234,9 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
     const ref = data.session.get(props.sessionID)?.model;
     return ref && { name: modelName(ref), effort: ref.variant };
   });
+
+  /** The effort's dots and its name. */
+  const effort = (name = ""): [string, string] => [effortDots(name) ?? "", name && ` ${name}`];
 
   function modelName(ref: { id: string; providerID: string }) {
     const models = data.location.model.list(context.location) ?? [];
@@ -261,13 +282,13 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
           <Row
             left={
               <text fg={context.theme.text.base}>
-                <b>{current().name}</b>
+                <b>{fitLeft(current().name, effort(current().effort).join(""), SCROLL_WIDTH)}</b>
               </text>
             }
             right={
               <text fg={labelColor(context.theme)}>
-                <span style={{ fg: context.theme.hue.accent[500] }}>{effortDots(current().effort ?? "") ?? ""}</span>
-                {current().effort ? ` ${current().effort}` : ""}
+                <span style={{ fg: context.theme.hue.accent[500] }}>{effort(current().effort)[0]}</span>
+                {effort(current().effort)[1]}
               </text>
             }
           />

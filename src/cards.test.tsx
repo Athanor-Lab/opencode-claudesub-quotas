@@ -84,6 +84,44 @@ describe("Session", () => {
   });
 });
 
+const CODER = "\u{1f469}\u200d\u{1f4bb}";
+const LONG_NAMES = [
+  "A model with a name that is far too long",
+  "\u65e5\u672c\u8a9e\u306e\u3068\u3066\u3082\u9577\u3044\u30e2\u30c7\u30eb\u306e\u540d\u524d\u3067\u3059\u3088\u306d",
+  CODER.repeat(25),
+  "e\u0301".repeat(60),
+];
+
+test.each(LONG_NAMES)("a long name stays on its row: %s", async (name) => {
+  const context = createContext();
+  context.setStore("models", [{ id: "opus", providerID: "claude-agent", name }]);
+  context.addSession({ id: "main", model: { id: "opus", providerID: "claude-agent", variant: "xhigh" } });
+  const session = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} />);
+  expect((await session.rows())[0]).toMatch(/\u2026 +\u25cf\u25cf\u25cf\u25cf\u25cb xhigh$/);
+  expect(await session.rows()).toHaveLength(7);
+  context.setStore("info", "main", "model", { id: "opus", providerID: "claude-agent", variant: undefined });
+  expect((await session.rows())[0]).toMatch(/\u2026 *$/);
+  expect(await session.rows()).toHaveLength(7);
+
+  const at = [after(2 * HOUR), after(150 * HOUR)] as const;
+  const money = { ...row(name, 0), percent: null, amount: { value: 1234.5, unit: "points" } };
+  const texts = await (
+    await drawPlan({ plan: null, rows: [row(name, 100, at[0]), row(name, 3, at[1]), money] })
+  ).rows();
+  expect(texts).toHaveLength(5);
+  expect(texts[0]).toMatch(/\u2026 \u21bb 2h +100%$/);
+  expect(texts[2]).toMatch(/\u2026 \u21bb 6d\S* *\S* +3%$/);
+  expect(texts[4]).toMatch(/\u2026 +1.234.5 points$/);
+
+  const failed = await drawPlan({ name, plan: name, rows: [], fetchedAtMs: null, error: "format" });
+  expect(await failed.rows()).toHaveLength(3);
+});
+
+test("a long error stays on its row", async () => {
+  const card = await drawPlan({ name: "Vercel AI Gateway", plan: null, rows: [], fetchedAtMs: null, error: "format" });
+  expect(await card.rows()).toEqual(["Unknown response from Vercel AI G\u2026"]);
+});
+
 describe("plan", () => {
   test("shows each limit with its bar", async () => {
     const { rows, title } = await drawPlan();

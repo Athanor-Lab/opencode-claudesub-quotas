@@ -2,7 +2,7 @@
 import { usePlugin } from "@opencode/plugin/tui";
 import { createEffect, createMemo, createSignal, Index, onCleanup, Show } from "solid-js";
 import { estimateTokens, pathOf, speedOf, targetOf, type ActivityTracker, type ToolCall } from "./activity.js";
-import { Card, labelColor, Row, SCROLL_WIDTH } from "./cards.js";
+import { Card, labelColor, roomBeside, Row, SCROLL_WIDTH } from "./cards.js";
 import { descendants } from "./family.js";
 import { formatElapsed, formatNumber, truncateEnd, truncateStart } from "./format.js";
 import { sparkline, spinner } from "./graphics.js";
@@ -170,7 +170,8 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   }
 
   function fit(line: Line): string {
-    const width = SCROLL_WIDTH - 2 - (line.right ? line.right.length + 1 : 0);
+    // The icon and a space come first.
+    const width = roomBeside(line.right, SCROLL_WIDTH) - 2;
     return line.path ? truncateStart(line.text, width) : truncateEnd(line.text, width);
   }
 

@@ -69,6 +69,27 @@ test("shows a subagent, which opens on click", async () => {
   expect(context.opened).toEqual([{ type: "session", sessionID: "child" }]);
 });
 
+test.each(["\u65e5\u672c\u8a9e\u306e\u8a71".repeat(8), "\u{1f469}\u200d\u{1f4bb}".repeat(30), "e\u0301".repeat(70)])(
+  "a long name stays on its row: %s",
+  async (name) => {
+    const context = createContext();
+    context.addSession({ id: "main", running: true, messages: [user(0)] });
+    context.addSession({ id: "child", parentID: "main", title: name, agent: name, running: true });
+    const { rows } = await show(context, [
+      ["session.tool.input.started", { id: "a", name: "write" }],
+      ["session.tool.called", { id: "a", input: { path: `/project/${name}`, content: "x" } }],
+      ["session.tool.success", { id: "a" }],
+      ["session.tool.input.started", { id: "b", name: "shell" }],
+      ["session.tool.called", { id: "b", input: { command: name } }],
+    ]);
+    const texts = await rows();
+    expect(texts).toHaveLength(4);
+    expect(texts[0]).toMatch(/\u2026 +. 0s$/);
+    expect(texts[1]).toMatch(/^\u2713 \u2026.* ~1 tok$/);
+    expect(texts[2]).toMatch(/^\u2699 .*\u2026 +. \d+\w \d+\w$/);
+  },
+);
+
 test("has a timer only while something works, and draws once more at the end", async () => {
   const timers = watchTimers(125);
   const context = createContext();
