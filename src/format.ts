@@ -1,8 +1,25 @@
 import type { Amount, QuotaRow, QuotaState } from "./types.js";
 
-const locale = numberLocale();
-const integers = new Intl.NumberFormat(locale, { useGrouping: "always" });
-const cents = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export interface Numbers {
+  /** With thousands separators, however small the number. */
+  integer(value: number): string;
+  /** With exactly two decimals. */
+  cents(value: number): string;
+}
+
+let numbers: Numbers | undefined;
+
+/** For hosts without `Intl`, such as the desktop window. */
+export function useNumbers(custom: Numbers): void {
+  numbers = custom;
+}
+
+function intlNumbers(): Numbers {
+  const locale = numberLocale();
+  const integers = new Intl.NumberFormat(locale, { useGrouping: "always" });
+  const cents = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return { integer: (value) => integers.format(value), cents: (value) => cents.format(value) };
+}
 
 /** The terminal's locale. Bun always reports en-US. */
 function numberLocale(): string {
@@ -16,18 +33,22 @@ function numberLocale(): string {
 }
 
 export function formatNumber(value: number): string {
-  return integers.format(value);
+  return (numbers ??= intlNumbers()).integer(value);
 }
 
 export function formatDollars(value: number): string {
-  return `$${cents.format(value)}`;
+  return `$${formatCents(value)}`;
 }
 
 /** "$12.40", "¥110.00" or "1,500 points". */
 export function formatAmount({ value, unit }: Amount): string {
   if (!/^[A-Z]{3}$/.test(unit)) return `${formatNumber(Math.round(value * 100) / 100)} ${unit}`;
   const symbol = ({ USD: "$", EUR: "€", GBP: "£", CNY: "¥" } as Record<string, string>)[unit] ?? `${unit} `;
-  return `${value < 0 ? "-" : ""}${symbol}${cents.format(Math.abs(value))}`;
+  return `${value < 0 ? "-" : ""}${symbol}${formatCents(Math.abs(value))}`;
+}
+
+function formatCents(value: number): string {
+  return (numbers ??= intlNumbers()).cents(value);
 }
 
 /** What went wrong, and how to fix it when the user can. */
@@ -94,17 +115,13 @@ export function renderBar(percent: number, width: number): string {
   return "\u2588".repeat(filled) + "\u2591".repeat(width - filled);
 }
 
-const resetDay = new Intl.DateTimeFormat("en-US", {
-  weekday: "short",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 /** Formats a reset time in the local time zone: "Tue 12:00". */
 export function formatResetDay(resetsAt: string): string {
   const time = new Date(resetsAt);
-  return Number.isNaN(time.getTime()) ? "--" : resetDay.format(time);
+  if (Number.isNaN(time.getTime())) return "--";
+  return `${WEEKDAYS[time.getDay()]} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
 }
 
 /** Renders the limits as plain text, one line each. */

@@ -1,9 +1,3 @@
-import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
-
-const PRICING_FILE = join(homedir(), ".claude", "pricing.tsv");
-
 export interface Tokens {
   input: number;
   output: number;
@@ -74,11 +68,6 @@ export function costOf(
       used.cacheRead * price.cacheRead;
   }
   return { dollars, estimated };
-}
-
-/** Reads ~/.claude/pricing.tsv: model, input, output, cache write, cache read. */
-export async function loadPrices(): Promise<Prices> {
-  return parsePrices(await readFile(PRICING_FILE, "utf-8").catch(() => ""));
 }
 
 export function parsePrices(tsv: string): Prices {
