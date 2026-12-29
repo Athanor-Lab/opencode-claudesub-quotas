@@ -18,7 +18,7 @@ const PATIENCE = 3;
 const EMPTY: QuotaState = { name: "Limits", rows: [], plan: null, fetchedAtMs: null, error: null };
 
 const REFRESH_OPTIONS = [
-  { title: "After every reply (default)", value: 0 },
+  { title: "After every prompt (default)", value: 0 },
   { title: "Every 30 seconds", value: 30 },
   { title: "Every 60 seconds", value: 60 },
   { title: "Every 90 seconds", value: 90 },
@@ -29,7 +29,7 @@ const REFRESH_OPTIONS = [
 export default Plugin.define({
   id: "opencode-claudesub-quotas",
   setup(context) {
-    // 0 seconds means "after every reply".
+    // 0 seconds means "after every prompt".
     const [settings, updateSettings] = context.storage.store("settings", {
       initial: { refreshSeconds: 0 },
     });
@@ -131,7 +131,7 @@ export default Plugin.define({
         {
           id: "quota.show",
           title: "Limits: show limits",
-          group: "Quota",
+          group: "Limits",
           palette: true,
           slash: { name: "quota" },
           run: () => showPanel(null, 8000),
@@ -139,7 +139,7 @@ export default Plugin.define({
         {
           id: "quota.now",
           title: "Limits: refresh now",
-          group: "Quota",
+          group: "Limits",
           palette: true,
           slash: { name: "quota-now" },
           run: async () => {
@@ -150,7 +150,7 @@ export default Plugin.define({
         {
           id: "quota.refresh",
           title: "Limits: set refresh interval",
-          group: "Quota",
+          group: "Limits",
           palette: true,
           slash: { name: "quota-refresh" },
           run: async () => {

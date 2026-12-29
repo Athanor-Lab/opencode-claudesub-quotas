@@ -86,3 +86,17 @@ test("/quota says why there is nothing to show", async () => {
     "This provider doesn't tell its limits",
   ]);
 });
+
+test("the commands are grouped like their titles", async () => {
+  const pretended = createContext();
+  await start(pretended);
+  expect(pretended.commands.map(({ group, slash }) => [group, slash.name])).toEqual([
+    ["Limits", "quota"],
+    ["Limits", "quota-now"],
+    ["Limits", "quota-refresh"],
+  ]);
+  let options: string[] = [];
+  pretended.context.ui.dialog.select = async (dialog) => void (options = dialog.options.map((option) => option.title));
+  await pretended.run("quota-refresh");
+  expect(options[0]).toBe("After every prompt (default)");
+});

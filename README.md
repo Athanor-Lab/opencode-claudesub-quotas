@@ -79,7 +79,7 @@ Left out on purpose:
 
 The server part asks OpenCode for the saved credential and sends it only to that provider, over HTTPS. The sidebar receives names, percentages and amounts, never the credential. The last known limits are kept in `~/.cache/opencode-claudesub-quotas`, without keys.
 
-Limits are fetched when you open a session, when you change provider and after each of your prompts. All the open windows share the same request.
+Limits are fetched when you open a session, when you change provider and after every prompt. All the open windows share the same request.
 
 Only some of these services document their endpoint: Mistral, Poe, Chutes, NanoGPT, Ollama Cloud, LLM Gateway, Neuralwatt and most of the ones with credits. The others are what their own apps use, so they can change without notice.
 
@@ -121,7 +121,7 @@ Both options are on by default. They go in `~/.config/opencode/cli.json`:
 | --- | --- |
 | `/quota` | Shows the limits of the current provider in a notification |
 | `/quota-now` | Fetches the limits right away |
-| `/quota-refresh` | Sets when they refresh: after every reply, or every 30 seconds to 5 minutes |
+| `/quota-refresh` | Sets when they refresh: after every prompt, or every 30 seconds to 5 minutes |
 
 ## Standalone CLI
 
@@ -140,7 +140,7 @@ OpenCode doesn't have Claude's login, because Claude Code keeps it. So for Claud
 
 - Reads the access token Claude Code saved: `CLAUDE_CODE_OAUTH_TOKEN`, then the macOS Keychain, then `.credentials.json` in `~/.claude` or `CLAUDE_CONFIG_DIR`. With `CLAUDE_CONFIG_DIR` set, the Keychain is skipped.
 - Never changes or refreshes the token. If it has expired, run `claude` once.
-- Calls `api.anthropic.com/api/oauth/usage` at startup and after every reply by default. That is one call per prompt: tool calls and subagents don't trigger it, also when they report back. This endpoint is undocumented and may change.
+- Calls `api.anthropic.com/api/oauth/usage` at startup and after every prompt by default. That is one call per prompt: tool calls and subagents don't trigger it, also when they report back. This endpoint is undocumented and may change.
 
 ## Development
 
