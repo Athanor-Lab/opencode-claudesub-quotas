@@ -329,7 +329,7 @@ function costOf(sessions, prices) {
     estimated = true;
     dollars += used.input * price.input + used.output * price.output + used.cacheWrite * cacheWritePrice(session.model, price) + used.cacheRead * price.cacheRead;
   }
-  return unknown > 0 && known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
+  return known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
 }
 function cacheWritePrice(model, price) {
   return model?.providerID === CLAUDE_ID ? 2 * price.input : price.cacheWrite;

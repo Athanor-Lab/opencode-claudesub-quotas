@@ -122,6 +122,8 @@ async function start(
     narrow?: boolean;
     limits?: QuotaState | null;
     serverPart?: boolean;
+    /** The sessions used no tokens yet. */
+    isNew?: boolean;
     /** Messages of the subagents that work since `busyMs`, newest first. */
     working?: Record<string, object[]>;
     busyMs?: number;
@@ -136,6 +138,7 @@ async function start(
   const asked: Array<{ id: string; maxAgeMs: number | null }> = [];
   const opened: unknown[] = [];
   const pages: string[] = [];
+  if (options.isNew) for (const item of Object.values(sessions)) item.tokens = tokens(0, 0, 0);
   for (const id of Object.keys(options.working ?? {})) sessions[id].time.busy = options.busyMs;
   const events = signal<[{ type: string; data: unknown }]>();
   const routes = signal<[unknown]>();
@@ -323,6 +326,13 @@ describe("the column", () => {
     // The next step is by a model without a price, and what Opus used still has its own.
     await app.emit("session.step.started", { sessionID: "root", model: { providerID: "claude-agent", id: "new" } });
     expect(cost()).toBe("\u2265 $0.21");
+  });
+
+  test("has no cost before the first token", async () => {
+    const app = await start({ isNew: true });
+    const words = card(app.draw(), "Session");
+    expect(words).toContain("Total");
+    expect(words.filter((word) => /cost|price|\$/i.test(word))).toEqual([]);
   });
 
   test("shows the plan with a progress bar per limit and amounts in full", async () => {

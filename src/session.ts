@@ -77,7 +77,7 @@ export interface Cost {
 
 /**
  * Adds up what the sessions cost. OpenCode reports 0 on a Claude plan, so those
- * are estimated from list prices. Returns null when no price is known.
+ * are estimated from list prices. Returns null when no price is known, or nothing was used.
  */
 export function costOf(sessions: readonly SessionUsage[], prices: Prices): Cost | null {
   let dollars = 0;
@@ -105,7 +105,7 @@ export function costOf(sessions: readonly SessionUsage[], prices: Prices): Cost 
       used.cacheWrite * cacheWritePrice(session.model, price) +
       used.cacheRead * price.cacheRead;
   }
-  return unknown > 0 && known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
+  return known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
 }
 
 /**
