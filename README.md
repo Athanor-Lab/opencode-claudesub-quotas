@@ -52,7 +52,7 @@ claude-opus-5-6	0.000004	0.00002	0.000005	0.0000002
 
 The columns are model, input, output, cache write and cache read. A model is looked up by its ID, then by its name. When only some of the models have a price, the card shows their sum with `≥` in front, and when none has one the cost is left out.
 
-Each reply is priced with the model that wrote it, also after you change model. With the Claude Agent provider, cache writes cost twice the input and not what the fourth column says: Claude Code keeps its cache for an hour, and the list has the price for five minutes. OpenCode doesn't tell the two apart.
+Each reply is priced with the model that wrote it, also after you change model. With the Claude Agent provider, cache writes cost twice the input and not what the fourth column says: in the sessions OpenCode opens, also for subagents, Claude Code keeps its cache for an hour, and the list has the price for five minutes. OpenCode doesn't tell the two apart.
 
 **Activity** says `Idle` while nothing works. Otherwise it shows the reasoning or reply being written with its speed, running tools, the last three files written and every subagent at work with its current step. The time and the tokens of a subagent are of its last round, from when it was woken up. The tokens arrive when a step ends, and are left out when the start of the round can't be read. Click a subagent to open its session, and press Esc to come back. A subagent leaves the card when it finishes, and its tokens stay in the session's total. Files, and subagents that failed or were interrupted, stay until your next prompt. Counts marked with `~` are estimated from the text length.
 

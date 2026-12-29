@@ -109,8 +109,13 @@ export function costOf(sessions: readonly SessionUsage[], prices: Prices): Cost 
 }
 
 /**
- * Claude Code keeps its cache for an hour, and Anthropic's price for that is twice the input.
- * The price list only has the one for five minutes. OpenCode doesn't tell them apart.
+ * What Claude Code caches for OpenCode is kept for an hour, and Anthropic's price for that is
+ * twice the input. The price list only has the one for five minutes.
+ *
+ * OpenCode doesn't tell the two apart, so this was checked on 2026-12-29 in Claude Code's own
+ * records (`cache_creation` in ~/.claude/projects, version 2.1.358): 4,579 replies to OpenCode
+ * wrote 55,635,180 tokens for an hour and none for five minutes, 3,011 of them in subagents.
+ * Claude Code's own subagents do use five minutes, but OpenCode opens a session for each of its.
  */
 function cacheWritePrice(model: ModelRef | undefined, price: Totals): number {
   return model?.providerID === CLAUDE_ID ? 2 * price.input : price.cacheWrite;
