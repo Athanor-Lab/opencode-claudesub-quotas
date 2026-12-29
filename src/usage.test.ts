@@ -56,6 +56,18 @@ describe("parseUsage", () => {
     ]);
   });
 
+  test("knows how long each window is, and leaves it out when it doesn't", () => {
+    const limit = (kind: string, group: string) => ({ kind, group, percent: 1, resets_at: RESET });
+    const listed = parseUsage({
+      limits: [limit("session", "session"), limit("weekly_all", "weekly"), limit("odd", "monthly")],
+    });
+    const hour = 3_600_000;
+    expect(listed?.map((row) => row.windowMs)).toEqual([5 * hour, 7 * 24 * hour, undefined]);
+    const bucket = { utilization: 1, resets_at: RESET };
+    const buckets = parseUsage({ five_hour: bucket, seven_day_opus: bucket });
+    expect(buckets?.map((row) => row.windowMs)).toEqual([5 * hour, 7 * 24 * hour]);
+  });
+
   test("rejects responses without a known limit", () => {
     expect(parseUsage(null)).toBeNull();
     expect(parseUsage({ five_hour: null, limits: [] })).toBeNull();

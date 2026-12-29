@@ -16,7 +16,7 @@ import {
   formatResetDay,
   truncateEnd,
 } from "./format.js";
-import { barCells, EMPTY, effortDots, FULL, ROUND_END, ROUND_START, sparkline } from "./graphics.js";
+import { barCells, EMPTY, effortDots, FULL, PACE, paceCell, ROUND_END, ROUND_START, sparkline } from "./graphics.js";
 import { planStyle, plasmaColor, type RGB } from "./plasma.js";
 import { costOf, newTokens, sumTokens, type Prices } from "./session.js";
 import type { QuotaRow, QuotaState } from "./types.js";
@@ -65,8 +65,8 @@ function fitLeft(left: string, right: string, width: number): string {
   return truncateEnd(left, roomBeside(right, width));
 }
 
-/** A pill that fills from green to yellow to red. Both ends stay round at any percentage. */
-function LimitBar(props: { percent: number }) {
+/** A pill that fills from green to yellow to red, with a mark on one cell. Both ends stay round at any percentage. */
+function LimitBar(props: { percent: number; pace: number | null }) {
   const context = usePlugin();
   const track = () => mix(context.theme.background.raised.max, context.theme.text.muted, 0.12);
   const colors = createMemo(() => {
@@ -83,6 +83,9 @@ function LimitBar(props: { percent: number }) {
     return barCells(props.percent, WIDTH).map((text, index) => {
       const color = colors()[index]!;
       if (rounded && index === 0) return { text: ROUND_START, fg: text === EMPTY ? track() : color };
+      if (index === props.pace) {
+        return { text: PACE, fg: context.theme.text.base, bg: text === EMPTY ? track() : color };
+      }
       if (rounded && index === WIDTH - 1) return { text: ROUND_END, fg: text === FULL ? color : track() };
       return { text, fg: text === EMPTY ? context.theme.text.muted : color, bg: track() };
     });
@@ -198,7 +201,7 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
               }
             />
             <Show when={row.percent !== null}>
-              <LimitBar percent={row.percent!} />
+              <LimitBar percent={row.percent!} pace={paceCell(row.resetsAt, row.windowMs, props.now, WIDTH)} />
             </Show>
           </box>
         )}

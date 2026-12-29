@@ -9,6 +9,8 @@ export interface QuotaRow {
   /** Shown in place of the percentage. */
   amount?: Amount;
   resetsAt: string | null;
+  /** How long the limit's window is, when the service has a fixed one. */
+  windowMs?: number;
   severity: Severity;
 }
 

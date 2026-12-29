@@ -8,7 +8,7 @@ import {
   renderBar,
   renderPanel,
 } from "./format.js";
-import { barCells } from "./graphics.js";
+import { barCells, paceCell } from "./graphics.js";
 
 test("writes numbers in English, whatever the terminal speaks", () => {
   expect(formatNumber(1_234_567)).toBe("1,234,567");
@@ -49,4 +49,19 @@ test("the terminal's panel follows the same rule", () => {
   const lines = renderPanel(state, 0).split("\n");
   expect(lines.map((line) => /\S+%/.exec(line)?.[0])).toEqual(["99%", "<1%", "100%"]);
   expect(new Set(lines.map((line) => line.indexOf("resets"))).size).toBe(1);
+});
+
+test("the pace mark follows the time, away from the round ends", () => {
+  const HOUR = 3_600_000;
+  const cellAt = (hoursLeft: number) => paceCell(new Date(hoursLeft * HOUR).toISOString(), 5 * HOUR, 0, 34);
+  expect(cellAt(5)).toBe(1);
+  expect(cellAt(2.5)).toBe(17);
+  expect(cellAt(0.01)).toBe(32);
+  // The reset is past, or further than the window is long.
+  expect([cellAt(-3), cellAt(9)]).toEqual([32, 1]);
+  expect([
+    paceCell(null, HOUR, 0, 34),
+    paceCell("soon", HOUR, 0, 34),
+    paceCell(new Date(0).toISOString(), undefined, 0, 34),
+  ]).toEqual([null, null, null]);
 });

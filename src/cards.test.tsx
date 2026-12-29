@@ -110,7 +110,7 @@ test.each(LONG_NAMES)("a long name stays on its row: %s", async (name) => {
   ).rows();
   expect(texts).toHaveLength(5);
   expect(texts[0]).toMatch(/\u2026 \u21bb 2h +100%$/);
-  expect(texts[2]).toMatch(/\u2026 \u21bb 6d\S* *\S* +3%$/);
+  expect(texts[2]).toMatch(/\u2026 \u21bb 6d 6h +3%$/);
   expect(texts[4]).toMatch(/\u2026 +1,234\.5 points$/);
 
   const failed = await drawPlan({ name, plan: name, rows: [], fetchedAtMs: null, error: "format" });
@@ -141,6 +141,27 @@ describe("plan", () => {
     const { lines } = card.screen.captureSpans();
     const end = lines[2]!.spans.find((span) => span.text === "\ue0b4");
     expect(end!.fg.toInts()).not.toEqual(THEME.text.feedback.error.base.toInts());
+  });
+
+  test("marks how much of the window is gone, over the bar's own colors", async () => {
+    const windowMs = 5 * HOUR;
+    const used = { ...row("Used", 80, after(2.5 * HOUR)), windowMs };
+    const unused = { ...row("Unused", 10, after(1.25 * HOUR)), windowMs };
+    const card = await drawPlan({ plan: null, rows: [used, unused, row("Unknown", 50, after(HOUR))] });
+    const texts = await card.rows();
+    expect(texts[1]!.indexOf("\u2502")).toBe(17);
+    expect(texts[3]!.indexOf("\u2502")).toBe(25);
+    expect(texts[5]).not.toContain("\u2502");
+    // The line at the sides of the card is the same character.
+    const mark = (line: number) =>
+      card.screen.captureSpans().lines[line]!.spans.filter((span) => span.text === "\u2502")[1]!;
+    expect(mark(2).fg.toInts()).toEqual(THEME.text.base.toInts());
+    const { fg, bg } = card.screen.captureSpans().lines[2]!.spans.find((span) => span.text.startsWith("\u2588"))!;
+    expect(mark(2).bg.toInts()[3]).toBe(255);
+    expect(mark(2).bg.toInts()).not.toEqual(mark(4).bg.toInts());
+    expect(mark(4).bg.toInts()).toEqual(bg.toInts());
+    expect(mark(2).bg.toInts()).not.toEqual(bg.toInts());
+    expect(fg).toBeDefined();
   });
 
   test("limits that reset together share one line", async () => {
