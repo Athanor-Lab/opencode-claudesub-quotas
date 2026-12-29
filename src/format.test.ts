@@ -18,7 +18,7 @@ test("writes numbers in English, whatever the terminal speaks", () => {
 });
 
 test("shortens tokens to thousands and millions", () => {
-  const shown = (values: number[]) => values.map(formatTokens);
+  const shown = (values: number[]) => values.map((value) => formatTokens(value, false));
   expect(shown([0, 7, 999])).toEqual(["0", "7", "999"]);
   expect(shown([1_000, 1_499, 1_500, 107_300, 999_499])).toEqual(["1K", "1K", "2K", "107K", "999K"]);
   expect(shown([999_500, 999_950, 1_000_000, 6_440_000, 33_400_000])).toEqual([
@@ -29,6 +29,11 @@ test("shortens tokens to thousands and millions", () => {
     "33.4M",
   ]);
   expect(shown([99_940_000, 99_950_000, 100_000_000, 790_400_000])).toEqual(["99.9M", "100M", "100M", "790M"]);
+  expect([999, 524_454, 18_751_654].map((value) => formatTokens(value, true))).toEqual([
+    "999",
+    "524,454",
+    "18,751,654",
+  ]);
 });
 
 test("percentages are 0% and 100% only when they really are", () => {

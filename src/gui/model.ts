@@ -96,18 +96,18 @@ export function sessionCard(store: Store, modelName: ModelName): SessionCard | n
     otherModels: others > 0 ? `+${others}` : null,
     effort: effortOf(store.model(root)),
     tokens: [
-      { label: "Input", value: formatTokens(totals.input) },
-      { label: "Output", value: formatTokens(totals.output) },
-      { label: "Cache write", value: formatTokens(totals.cacheWrite) },
+      { label: "Input", value: formatTokens(totals.input, store.fullTokens()) },
+      { label: "Output", value: formatTokens(totals.output, store.fullTokens()) },
+      { label: "Cache write", value: formatTokens(totals.cacheWrite, store.fullTokens()) },
     ],
-    total: formatTokens(newTokens(totals)),
-    cacheRead: formatTokens(totals.cacheRead),
+    total: formatTokens(newTokens(totals), store.fullTokens()),
+    cacheRead: formatTokens(totals.cacheRead, store.fullTokens()),
     cost: cost && {
       label: cost.estimated ? "List price" : "Cost",
       value: costText(cost),
     },
     replies: replies.length > 1 ? replies : [],
-    longestReply: `max ${formatTokens(Math.max(0, ...replies))}`,
+    longestReply: `max ${formatTokens(Math.max(0, ...replies), store.fullTokens())}`,
   };
 }
 
@@ -125,7 +125,7 @@ function sessionLines(store: Store, root: string, now: number): Line[] {
     const tools = activity?.tools.filter((tool) => tool.name !== "subagent") ?? [];
     const speed = (chars: number) => ({
       values: activity ? speedOf(activity, SPEED_SLOTS, now) : [],
-      tokens: `~${formatTokens(estimateTokens(chars))} tok`,
+      tokens: `~${formatTokens(estimateTokens(chars), store.fullTokens())} tok`,
     });
     for (const tool of tools.slice(0, MAX_TOOLS)) {
       lines.push({
@@ -161,7 +161,7 @@ function sessionLines(store: Store, root: string, now: number): Line[] {
       kind: "file",
       tone: file.failed ? "danger" : "success",
       text: fileName(store, root, file.path),
-      right: `~${formatTokens(file.tokens)} tok`,
+      right: `~${formatTokens(file.tokens, store.fullTokens())} tok`,
     });
   }
   return lines;
@@ -195,7 +195,7 @@ function agentLine(store: Store, agent: SessionInfo, state: AgentState, now: num
     right: formatElapsed(round.endMs - round.startMs),
     detail: {
       text: [agent.agent, step].filter(Boolean).join(" \u00b7 "),
-      right: tokens ? `${formatTokens(tokens)} tok` : "",
+      right: tokens ? `${formatTokens(tokens, store.fullTokens())} tok` : "",
     },
   };
 }

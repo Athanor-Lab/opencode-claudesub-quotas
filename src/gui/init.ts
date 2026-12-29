@@ -2,7 +2,7 @@
  * The window half of the plugin in OpenCode Desktop: the Session, Activity and plan cards in
  * a column at the right of the window. `bun run build:gui` bundles it into `gui/init.js`.
  */
-import { RPC_ID } from "../types.js";
+import { RPC_ID, SETTINGS_EVENT } from "../types.js";
 import type { Task, Ui, WindowContext } from "./host.js";
 import { activityLines, clockKey, planCard, sessionCard } from "./model.js";
 import { createStore, type ModelRef } from "./store.js";
@@ -36,7 +36,7 @@ module.exports = plugin.defineWindow((ctx) => {
         const response = await server.RequestAsync("GET", path);
         return response.ok ? ((response.json ?? null) as T | null) : null;
       },
-      async rpc<T>(method: "limits" | "prices", input: object, directory: string | undefined) {
+      async rpc<T>(method: "limits" | "prices" | "settings", input: object, directory: string | undefined) {
         const response = await server.RpcAsync(RPC_ID, method, input, directory ? { directory } : {});
         return response.ok ? ((response.json as { output?: T } | undefined)?.output ?? null) : null;
       },
@@ -60,7 +60,8 @@ module.exports = plugin.defineWindow((ctx) => {
     void store.open(sessionOnScreen()?.id, route.server ?? undefined);
   }
 
-  server.OnEvent("session.").Connect((event) => store.handle(event.type, event.data));
+  for (const prefix of ["session.", SETTINGS_EVENT])
+    server.OnEvent(prefix).Connect((event) => store.handle(event.type, event.data));
   server.Connected.Connect((up) => {
     if (up) follow();
   });
@@ -98,6 +99,12 @@ module.exports = plugin.defineWindow((ctx) => {
     button.Refresh();
   });
   ctx.AddCommand({ id: "toggle", title: "Limits: show or hide the column", group: "Limits", run: toggle });
+  ctx.AddCommand({
+    id: "tokens",
+    title: "Limits: short or full token numbers",
+    group: "Limits",
+    run: () => void store.toggleFullTokens(),
+  });
 
   ctx.AddSlot({
     id: "column",

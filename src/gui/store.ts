@@ -1,9 +1,9 @@
 import type { OpenCodeEvent } from "@opencode/client";
 import { createActivityTracker, createReplyWatcher, hasFailed } from "../activity.js";
-import type { LimitsOutput, PricesOutput } from "../rpc.js";
+import type { LimitsOutput, PricesOutput, SettingsInput } from "../rpc.js";
 import { roundTokens, type Round } from "../round.js";
 import type { Prices, Tokens } from "../session.js";
-import type { QuotaState } from "../types.js";
+import { DEFAULT_SETTINGS, SETTINGS_EVENT, type QuotaState, type Settings } from "../types.js";
 
 export const STARTUP_MAX_AGE_MS = 5 * 60_000;
 export const REPLY_MIN_AGE_MS = 15_000;
@@ -41,7 +41,7 @@ export interface Api {
   /** The JSON answer of a GET, or null when it failed. */
   get<T>(path: string): Promise<T | null>;
   /** The answer of the server part, or null when it isn't there. */
-  rpc<T>(method: "limits" | "prices", input: object, directory: string | undefined): Promise<T | null>;
+  rpc<T>(method: "limits" | "prices" | "settings", input: object, directory: string | undefined): Promise<T | null>;
 }
 
 export interface StoreHost {
@@ -85,6 +85,7 @@ export function createStore(host: StoreHost) {
   const limits = new Map<string, QuotaState | null>();
   let prices: Prices = new Map();
   let askedPrices = false;
+  let settings = DEFAULT_SETTINGS;
   let failures = 0;
   let routed: string | undefined;
   let server: string | undefined;
@@ -227,6 +228,12 @@ export function createStore(host: StoreHost) {
     host.changed();
   }
 
+  /** Reads the settings, after changing the given ones. They hold in every window. */
+  async function syncSettings(change: SettingsInput = {}): Promise<void> {
+    settings = (await host.api.rpc<Settings>("settings", change, directoryOf(routed))) ?? settings;
+    host.changed();
+  }
+
   /** Fetches the limits when the session on screen moves to another provider. */
   function followProvider(): void {
     const next = routed ? providerOf(routed) : undefined;
@@ -251,6 +258,7 @@ export function createStore(host: StoreHost) {
     host.changed();
     followProvider();
     void loadPrices(directoryOf(id));
+    void syncSettings();
     await Promise.all([loadDescendants(id), loadPrompt(id), loadReplies(id)]);
     followProvider();
     await loadRunning();
@@ -275,6 +283,11 @@ export function createStore(host: StoreHost) {
   }
 
   function handle(type: string, data: unknown): void {
+    if (type === SETTINGS_EVENT) {
+      settings = data as Settings;
+      host.changed();
+      return;
+    }
     const event = { type, data } as OpenCodeEvent;
     tracker.handle(event, host.now());
     const details = data as Partial<SessionInfo> & { sessionID?: string; assistantMessageID?: string };
@@ -377,6 +390,8 @@ export function createStore(host: StoreHost) {
       return known?.isWhole ? [...known.replies.values()] : null;
     },
     prices: () => prices,
+    fullTokens: () => settings.fullTokens,
+    toggleFullTokens: () => syncSettings({ fullTokens: !settings.fullTokens }),
     limits: () => {
       const provider = routed ? providerOf(routed) : undefined;
       return provider ? (limits.get(provider) ?? null) : null;

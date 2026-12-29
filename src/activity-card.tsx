@@ -37,7 +37,7 @@ interface Line {
 }
 
 /** Shows what the session and its subagents are doing, live. */
-export function ActivityCard(props: { sessionID: string; tracker: ActivityTracker }) {
+export function ActivityCard(props: { sessionID: string; tracker: ActivityTracker; fullTokens: boolean }) {
   const context = usePlugin();
   const { session: sessions } = context.data;
   const [now, setNow] = createSignal(Date.now());
@@ -103,7 +103,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
         icon: file.failed ? "\u2717" : "\u2713",
         tone: file.failed ? "error" : "success",
         text: relative(file.path),
-        right: `~${formatTokens(file.tokens)} tok`,
+        right: `~${formatTokens(file.tokens, props.fullTokens)} tok`,
         rightTone: "label",
         path: true,
       });
@@ -145,7 +145,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
           tone: "label",
           text: [session.agent, step].filter(Boolean).join(" \u00b7 "),
           // A step tells its tokens when it ends, so at first they aren't known either.
-          right: tokens ? `${formatTokens(tokens)} tok` : "",
+          right: tokens ? `${formatTokens(tokens, props.fullTokens)} tok` : "",
           rightTone: "label",
         },
       ];
@@ -173,7 +173,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   }
 
   function speedLine(speed: string, chars: number): Line {
-    const tokens = `~${formatTokens(estimateTokens(chars))} tok`;
+    const tokens = `~${formatTokens(estimateTokens(chars), props.fullTokens)} tok`;
     return { icon: " ", tone: "label", text: speed, right: tokens, rightTone: "label" };
   }
 

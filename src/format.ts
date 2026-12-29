@@ -13,9 +13,9 @@ function group(digits: string): string {
   return whole.replace(/\B(?=(\d{3})+$)/g, ",") + (fraction ? `.${fraction}` : "");
 }
 
-/** "999", "107K", "6.4M" or "790M". */
-export function formatTokens(value: number): string {
-  if (value < 1_000) return `${value}`;
+/** "999", "107K", "6.4M" or "790M", or all the digits. */
+export function formatTokens(value: number, isFull: boolean): string {
+  if (isFull || value < 1_000) return formatNumber(value);
   const thousands = Math.round(value / 1_000);
   if (thousands < 1_000) return `${thousands}K`;
   const tenths = Math.round(value / 100_000);

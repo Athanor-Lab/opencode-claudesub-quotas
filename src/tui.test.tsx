@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, expect, test } from "bun:test";
 import { createRoot } from "solid-js";
-import { createContext, draw, FOOTER_WIDTH, type PretendedContext } from "./test-sidebar.js";
+import { createContext, draw, FOOTER_WIDTH, tokens, type PretendedContext } from "./test-sidebar.js";
 import plugin from "./tui.js";
 import type { QuotaState } from "./types.js";
 
@@ -94,9 +94,39 @@ test("the commands are grouped like their titles", async () => {
     ["Limits", "quota"],
     ["Limits", "quota-now"],
     ["Limits", "quota-refresh"],
+    ["Limits", "quota-tokens"],
   ]);
   let options: string[] = [];
   pretended.context.ui.dialog.select = async (dialog) => void (options = dialog.options.map((option) => option.title));
   await pretended.run("quota-refresh");
   expect(options[0]).toBe("After every prompt (default)");
+});
+
+test("/quota-tokens holds in every window", async () => {
+  const pretended = createContext();
+  await start(pretended);
+  pretended.addSession({ id: "main", tokens: tokens(524_454) });
+  const card = await draw(pretended, () => pretended.slots["sidebar.content"]!({ sessionID: "main" }));
+  const input = async () => (await card.rows())[1]!.split(/\s+/).at(-1);
+  expect(await input()).toBe("524K");
+
+  const choose = (value: unknown) => (pretended.context.ui.dialog.select = async () => value);
+  choose(true);
+  await pretended.run("quota-tokens");
+  expect(pretended.server.settings).toEqual({ fullTokens: true });
+  expect(await input()).toBe("524,454");
+  // Another window changes it back.
+  pretended.emit("rpc.opencode-claudesub-quotas.settings", { fullTokens: false });
+  expect(await input()).toBe("524K");
+  // Closed without choosing.
+  choose(undefined);
+  await pretended.run("quota-tokens");
+  expect(await input()).toBe("524K");
+
+  expect(pretended.toasts).toEqual([]);
+  pretended.server.isBroken = true;
+  choose(true);
+  await pretended.run("quota-tokens");
+  expect(await input()).toBe("524K");
+  expect(pretended.toasts).toHaveLength(1);
 });

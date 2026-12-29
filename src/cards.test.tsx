@@ -1,5 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, test } from "bun:test";
+import { createSignal } from "solid-js";
 import { createContext, draw, FOOTER_WIDTH, THEME, tokens, watchTimers } from "./test-sidebar.js";
 import { PlanCard, SessionCard } from "./cards.js";
 import { parsePrices } from "./session.js";
@@ -33,7 +34,7 @@ describe("Session", () => {
     const context = createContext();
     const model = { id: "opus", providerID: "claude-agent", variant: "high" };
     context.addSession({ id: "main", model, tokens: tokens(212, 345, 678, 900) });
-    const { rows } = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} />);
+    const { rows } = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} fullTokens={false} />);
     const labels = (await rows()).map((text) => text.trim().split(/\s{2,}/)[0]);
     expect(labels).toEqual([
       "Claude Opus 5.6",
@@ -48,6 +49,17 @@ describe("Session", () => {
     expect((await rows())[0]).toEndWith("\u25cf\u25cf\u25cf\u25cb\u25cb high");
   });
 
+  test("writes all the digits when asked", async () => {
+    const context = createContext();
+    context.addSession({ id: "main", tokens: tokens(524_454, 0, 0, 18_751_654) });
+    const [isFull, setFull] = createSignal(false);
+    const { rows } = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} fullTokens={isFull()} />);
+    expect((await rows())[1]).toEndWith(" 524K");
+    setFull(true);
+    expect((await rows())[1]).toEndWith(" 524,454");
+    expect((await rows())[5]).toEndWith(" 18,751,654");
+  });
+
   test("counts the open session and what is below it, not its whole family", async () => {
     const context = createContext();
     context.addSession({ id: "main", tokens: tokens(1000) });
@@ -55,7 +67,9 @@ describe("Session", () => {
     context.addSession({ id: "helper", parentID: "agent", tokens: tokens(30) });
     context.addSession({ id: "other", parentID: "main", tokens: tokens(4) });
     const inputOf = async (sessionID: string) => {
-      const { rows } = await draw(context, () => <SessionCard sessionID={sessionID} prices={PRICES} />);
+      const { rows } = await draw(context, () => (
+        <SessionCard sessionID={sessionID} prices={PRICES} fullTokens={false} />
+      ));
       return (await rows())[1]!.split(/\s+/).at(-1);
     };
     expect(await inputOf("agent")).toBe("230");
@@ -68,9 +82,9 @@ describe("Session", () => {
     const model = { id: "mystery", providerID: "claude-agent" };
     context.addSession({ id: "main", tokens: tokens(1_000_000) });
     context.addSession({ id: "agent", parentID: "main", model, tokens: tokens(5) });
-    const main = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} />);
+    const main = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} fullTokens={false} />);
     expect((await main.rows()).at(-1)).toMatch(/^\$ list price +\u2265 \$4\.00$/);
-    const agent = await draw(context, () => <SessionCard sessionID="agent" prices={PRICES} />);
+    const agent = await draw(context, () => <SessionCard sessionID="agent" prices={PRICES} fullTokens={false} />);
     expect((await agent.rows()).at(-1)).toMatch(/cache read/);
   });
 
@@ -78,7 +92,7 @@ describe("Session", () => {
     const context = createContext();
     const model = (id: string, variant?: string) => ({ id, providerID: "claude-agent", variant });
     context.addSession({ id: "main", model: model("opus", "max"), tokens: tokens(1) });
-    const { rows } = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} />);
+    const { rows } = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} fullTokens={false} />);
     context.addSession({ id: "same", parentID: "main", model: model("opus", "low"), tokens: tokens(1) });
     context.addSession({ id: "unused", parentID: "main", model: model("sonnet") });
     expect((await rows())[0]).toMatch(/^Claude Opus 5\.6 +\u25cf{5} max$/);
@@ -96,7 +110,7 @@ describe("Session", () => {
     // The first one is too old for the chart.
     const messages = [reply(900_000), ...Array.from({ length: 32 }, () => reply(10)), reply(42_400)];
     context.addSession({ id: "main", messages });
-    const { rows } = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} />);
+    const { rows } = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} fullTokens={false} />);
     expect((await rows()).at(-1)).toMatch(/^output per reply +max 42K$/);
   });
 
@@ -104,7 +118,9 @@ describe("Session", () => {
     const context = createContext();
     const reply = { type: "assistant", tokens: tokens(0, 10), time: { created: 0 } };
     context.addSession({ id: "main", tokens: tokens(1, 2, 3, 4), messages: [reply, reply] });
-    const { screen, styleOf } = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} />);
+    const { screen, styleOf } = await draw(context, () => (
+      <SessionCard sessionID="main" prices={PRICES} fullTokens={false} />
+    ));
     const colorOf = async (words: string) => (await styleOf(words))!.fg.toInts();
     const { text, hue } = THEME;
     expect(await colorOf("\u2193")).toEqual(hue.accent[500].toInts());
@@ -121,7 +137,7 @@ describe("Session", () => {
     const context = createContext();
     const reply = (output: number) => ({ type: "assistant", tokens: tokens(0, output), time: { created: 0 } });
     context.addSession({ id: "main", messages: [reply(10), reply(80)] });
-    const { rows } = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} />);
+    const { rows } = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} fullTokens={false} />);
     expect((await rows()).at(-2)!.trimEnd()).toBe("\u2581\u2588");
     expect((await rows()).at(-1)).toStartWith("output per reply");
   });
@@ -139,7 +155,7 @@ test.each(LONG_NAMES)("a long name stays on its row: %s", async (name) => {
   const context = createContext();
   context.setStore("models", [{ id: "opus", providerID: "claude-agent", name }]);
   context.addSession({ id: "main", model: { id: "opus", providerID: "claude-agent", variant: "xhigh" } });
-  const session = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} />);
+  const session = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} fullTokens={false} />);
   expect((await session.rows())[0]).toMatch(/\u2026 +\u25cf\u25cf\u25cf\u25cf\u25cb xhigh$/);
   expect(await session.rows()).toHaveLength(7);
   context.setStore("info", "main", "model", { id: "opus", providerID: "claude-agent", variant: undefined });
@@ -209,7 +225,7 @@ describe("plan", () => {
   test("is as wide as the cards above it", async () => {
     const context = createContext();
     context.addSession({ id: "main" });
-    const session = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} />);
+    const session = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} fullTokens={false} />);
     const widthOf = (rows: string[]) => Bun.stringWidth(rows[0]!);
     const planRows = await (await drawPlan()).rows();
     expect(widthOf(planRows)).toBe(widthOf(await session.rows()));

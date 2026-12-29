@@ -1,6 +1,12 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import type { Totals } from "./session.js";
-import { RPC_ID, type QuotaState } from "./types.js";
+import { RPC_ID, type QuotaState, type Settings } from "./types.js";
+
+const SETTINGS = {
+  type: "object",
+  properties: { fullTokens: { type: "boolean" } },
+  required: ["fullTokens"],
+} as const;
 
 /** What the sidebar asks the server. Keys never leave the server: only names, percentages and amounts do. */
 export const Quotas = Rpc.define({
@@ -20,14 +26,22 @@ export const Quotas = Rpc.define({
       },
       output: { type: "object", properties: { state: { type: ["object", "null"] } }, required: ["state"] },
     },
+    /** Reads the settings that hold in every window, after changing the given ones. */
+    settings: {
+      input: { type: "object", properties: SETTINGS.properties, additionalProperties: false },
+      output: SETTINGS,
+    },
     /** The list prices of ~/.claude/pricing.tsv, for windows that can't read files. */
     prices: {
       input: { type: "object", properties: {}, additionalProperties: false },
       output: { type: "object", properties: { prices: { type: "object" } }, required: ["prices"] },
     },
   },
-  events: {},
+  events: { settings: { schema: SETTINGS } },
 });
+
+/** Nothing changes when it is empty. */
+export type SettingsInput = Partial<Settings>;
 
 export interface LimitsInput {
   id: string;

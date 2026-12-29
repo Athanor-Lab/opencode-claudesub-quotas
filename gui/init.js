@@ -1,6 +1,8 @@
 // Built from src/gui by `bun run build:gui`. Don't edit.
 // src/types.ts
 var RPC_ID = "opencode-claudesub-quotas";
+var SETTINGS_EVENT = `rpc.${RPC_ID}.settings`;
+var DEFAULT_SETTINGS = { fullTokens: false };
 
 // src/activity.ts
 var CHARS_PER_TOKEN = 4;
@@ -186,9 +188,9 @@ function group(digits) {
   const [whole, fraction] = digits.split(".");
   return whole.replace(/\B(?=(\d{3})+$)/g, ",") + (fraction ? `.${fraction}` : "");
 }
-function formatTokens(value) {
-  if (value < 1000)
-    return `${value}`;
+function formatTokens(value, isFull) {
+  if (isFull || value < 1000)
+    return formatNumber(value);
   const thousands = Math.round(value / 1000);
   if (thousands < 1000)
     return `${thousands}K`;
@@ -380,18 +382,18 @@ function sessionCard(store, modelName) {
     otherModels: others > 0 ? `+${others}` : null,
     effort: effortOf(store.model(root)),
     tokens: [
-      { label: "Input", value: formatTokens(totals.input) },
-      { label: "Output", value: formatTokens(totals.output) },
-      { label: "Cache write", value: formatTokens(totals.cacheWrite) }
+      { label: "Input", value: formatTokens(totals.input, store.fullTokens()) },
+      { label: "Output", value: formatTokens(totals.output, store.fullTokens()) },
+      { label: "Cache write", value: formatTokens(totals.cacheWrite, store.fullTokens()) }
     ],
-    total: formatTokens(newTokens(totals)),
-    cacheRead: formatTokens(totals.cacheRead),
+    total: formatTokens(newTokens(totals), store.fullTokens()),
+    cacheRead: formatTokens(totals.cacheRead, store.fullTokens()),
     cost: cost && {
       label: cost.estimated ? "List price" : "Cost",
       value: costText(cost)
     },
     replies: replies.length > 1 ? replies : [],
-    longestReply: `max ${formatTokens(Math.max(0, ...replies))}`
+    longestReply: `max ${formatTokens(Math.max(0, ...replies), store.fullTokens())}`
   };
 }
 function activityLines(store, now) {
@@ -407,7 +409,7 @@ function sessionLines(store, root, now) {
     const tools = activity?.tools.filter((tool) => tool.name !== "subagent") ?? [];
     const speed = (chars) => ({
       values: activity ? speedOf(activity, SPEED_SLOTS, now) : [],
-      tokens: `~${formatTokens(estimateTokens(chars))} tok`
+      tokens: `~${formatTokens(estimateTokens(chars), store.fullTokens())} tok`
     });
     for (const tool of tools.slice(0, MAX_TOOLS)) {
       lines.push({
@@ -442,7 +444,7 @@ function sessionLines(store, root, now) {
       kind: "file",
       tone: file.failed ? "danger" : "success",
       text: fileName(store, root, file.path),
-      right: `~${formatTokens(file.tokens)} tok`
+      right: `~${formatTokens(file.tokens, store.fullTokens())} tok`
     });
   }
   return lines;
@@ -473,7 +475,7 @@ function agentLine(store, agent, state, now) {
     right: formatElapsed(round.endMs - round.startMs),
     detail: {
       text: [agent.agent, step].filter(Boolean).join(" · "),
-      right: tokens ? `${formatTokens(tokens)} tok` : ""
+      right: tokens ? `${formatTokens(tokens, store.fullTokens())} tok` : ""
     }
   };
 }
@@ -545,6 +547,7 @@ function createStore(host) {
   const limits = new Map;
   let prices = new Map;
   let askedPrices = false;
+  let settings = DEFAULT_SETTINGS;
   let failures = 0;
   let routed;
   let server;
@@ -678,6 +681,10 @@ function createStore(host) {
     prices = new Map(Object.entries(output.prices));
     host.changed();
   }
+  async function syncSettings(change = {}) {
+    settings = await host.api.rpc("settings", change, directoryOf(routed)) ?? settings;
+    host.changed();
+  }
   function followProvider() {
     const next = routed ? providerOf(routed) : undefined;
     if (next === shownProvider)
@@ -704,6 +711,7 @@ function createStore(host) {
     host.changed();
     followProvider();
     loadPrices(directoryOf(id));
+    syncSettings();
     await Promise.all([loadDescendants(id), loadPrompt(id), loadReplies(id)]);
     followProvider();
     await loadRunning();
@@ -730,6 +738,11 @@ function createStore(host) {
       host.changed();
   }
   function handle(type, data) {
+    if (type === SETTINGS_EVENT) {
+      settings = data;
+      host.changed();
+      return;
+    }
     const event = { type, data };
     tracker.handle(event, host.now());
     const details = data;
@@ -829,6 +842,8 @@ function createStore(host) {
       return known?.isWhole ? [...known.replies.values()] : null;
     },
     prices: () => prices,
+    fullTokens: () => settings.fullTokens,
+    toggleFullTokens: () => syncSettings({ fullTokens: !settings.fullTokens }),
     limits: () => {
       const provider = routed ? providerOf(routed) : undefined;
       return provider ? limits.get(provider) ?? null : null;
@@ -1052,7 +1067,8 @@ module.exports = plugin.defineWindow((ctx) => {
     const route = app.Route();
     store.open(sessionOnScreen()?.id, route.server ?? undefined);
   }
-  server.OnEvent("session.").Connect((event) => store.handle(event.type, event.data));
+  for (const prefix of ["session.", SETTINGS_EVENT])
+    server.OnEvent(prefix).Connect((event) => store.handle(event.type, event.data));
   server.Connected.Connect((up) => {
     if (up)
       follow();
@@ -1085,6 +1101,12 @@ module.exports = plugin.defineWindow((ctx) => {
     button.Refresh();
   });
   ctx.AddCommand({ id: "toggle", title: "Limits: show or hide the column", group: "Limits", run: toggle });
+  ctx.AddCommand({
+    id: "tokens",
+    title: "Limits: short or full token numbers",
+    group: "Limits",
+    run: () => void store.toggleFullTokens()
+  });
   ctx.AddSlot({
     id: "column",
     at: "window.right",

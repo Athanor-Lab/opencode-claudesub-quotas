@@ -21,7 +21,10 @@ async function show(context: PretendedContext, events: Array<[type: string, data
   const emit = (type: string, data: object) =>
     tracker.handle({ type, data: { sessionID, ...data }, created: Date.now() } as unknown as OpenCodeEvent, Date.now());
   for (const [type, data] of events) emit(type, data);
-  return { emit, ...(await draw(context, () => <ActivityCard sessionID={sessionID} tracker={tracker} />)) };
+  return {
+    emit,
+    ...(await draw(context, () => <ActivityCard sessionID={sessionID} tracker={tracker} fullTokens={false} />)),
+  };
 }
 
 test("is not there while nothing happened", async () => {

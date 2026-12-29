@@ -7,7 +7,7 @@ import { afterEach, expect, mock } from "bun:test";
 import { EventEmitter } from "node:events";
 import { createSignal } from "solid-js";
 import { createStore, produce } from "solid-js/store";
-import type { QuotaState } from "./types.js";
+import type { QuotaState, Settings } from "./types.js";
 
 /** The room OpenCode leaves in its sidebar. The part that scrolls keeps a column for the scrollbar. */
 export const FOOTER_WIDTH = 38;
@@ -72,6 +72,8 @@ export function createContext(options: Record<string, unknown> = {}) {
   const server = {
     limits: (_id: string): QuotaState | null => null,
     asked: [] as Array<{ id: string; maxAgeMs: number | null }>,
+    settings: { fullTokens: false } as Settings,
+    isBroken: false,
   };
 
   /** Messages of a session as the server has them, when OpenCode didn't load them all. */
@@ -138,6 +140,10 @@ export function createContext(options: Record<string, unknown> = {}) {
         limits: async (input: { id: string; maxAgeMs: number | null }) => {
           server.asked.push(input);
           return { state: server.limits(input.id) };
+        },
+        settings: async (change: Partial<Settings>) => {
+          if (server.isBroken) throw new Error("unavailable");
+          return { ...Object.assign(server.settings, change) };
         },
       }),
     },

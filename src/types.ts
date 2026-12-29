@@ -1,6 +1,16 @@
 /** The server part's RPC, also named by windows that can't load its definition. */
 export const RPC_ID = "opencode-claudesub-quotas";
 
+/** The event the server part sends when a setting changes. */
+export const SETTINGS_EVENT = `rpc.${RPC_ID}.settings`;
+
+export interface Settings {
+  /** Writes tokens with all their digits, "524,454", and not as "524K". */
+  fullTokens: boolean;
+}
+
+export const DEFAULT_SETTINGS: Settings = { fullTokens: false };
+
 export type Severity = "normal" | "warning" | "critical";
 
 /** One limit or balance, ready to render. */
@@ -49,5 +59,4 @@ export interface QuotaState {
 }
 
 export type FetchResult =
-  | { ok: true; rows: QuotaRow[]; plan: string | null }
-  | { ok: false; error: QuotaError; retryAfterMs?: number };
+  { ok: true; rows: QuotaRow[]; plan: string | null } | { ok: false; error: QuotaError; retryAfterMs?: number };

@@ -147,7 +147,8 @@ async function start(
   let hidden = false;
   const hiddenChanged = signal<[boolean]>();
   let button: any;
-  let command: any;
+  const commands: Record<string, () => void> = {};
+  const settings = { fullTokens: false };
   let slot: any;
 
   function get(path: string): unknown {
@@ -181,17 +182,25 @@ async function start(
         expect(rpc).toBe("opencode-claudesub-quotas");
         if (method === "limits") asked.push(input);
         if (options.serverPart === false) return { ok: false, status: 404 };
+        if (method === "settings") Object.assign(settings, input);
         const output =
-          method === "prices"
-            ? {
-                prices: {
-                  "claude-opus-5-6": { input: 0.000004, output: 0.00002, cacheWrite: 0.000005, cacheRead: 2e-7 },
-                },
-              }
-            : { state: input.id === "claude-agent" ? (options.limits === undefined ? LIMITS : options.limits) : null };
+          method === "settings"
+            ? { ...settings }
+            : method === "prices"
+              ? {
+                  prices: {
+                    "claude-opus-5-6": { input: 0.000004, output: 0.00002, cacheWrite: 0.000005, cacheRead: 2e-7 },
+                  },
+                }
+              : {
+                  state: input.id === "claude-agent" ? (options.limits === undefined ? LIMITS : options.limits) : null,
+                };
         return { ok: true, status: 200, json: { output } };
       },
-      OnEvent: () => events,
+      OnEvent: (prefix: string) => ({
+        Connect: (run: (event: { type: string; data: unknown }) => void) =>
+          events.Connect((event) => event.type.startsWith(prefix) && run(event)),
+      }),
       Connected: signal(),
     },
     Models: {
@@ -224,7 +233,7 @@ async function start(
   module.exports({
     CreateSignal: () => ({ Fire: () => void fired++, Version: () => fired, Connect: () => {} }),
     GetService: (name: string) => services[name],
-    AddCommand: (spec: unknown) => (command = spec),
+    AddCommand: (spec: { id: string; run: () => void }) => (commands[spec.id] = spec.run),
     AddTitlebarItem: (spec: unknown) => ((button = spec), { Refresh: () => {} }),
     AddSlot: (spec: unknown) => (slot = spec),
     FocusChanged: focus,
@@ -242,7 +251,12 @@ async function start(
     draw: (width = 1440): Node | null =>
       slot.render({ Memo: (_: string, __: string, build: () => Node) => build() }, { width }),
     button: () => button.show(),
-    toggle: () => command.run(),
+    toggle: () => commands["toggle"]!(),
+    async toggleTokens() {
+      commands["tokens"]!();
+      await settle();
+    },
+    settings,
     focus: focus.fire,
     async emit(type: string, data: Record<string, unknown>) {
       events.fire({ type, data });
@@ -287,6 +301,17 @@ describe("the column", () => {
     ]);
     const chart = all(app.draw()).find((item) => item.type === "chart");
     expect(chart?.props["series"][0].values).toEqual([900, 500]);
+  });
+
+  test("writes all the digits when asked, here or in another window", async () => {
+    const app = await start();
+    const total = () => card(app.draw(), "Session")[10];
+    expect(total()).toBe("25K");
+    await app.toggleTokens();
+    expect(app.settings).toEqual({ fullTokens: true });
+    expect(total()).toBe("24,600");
+    await app.emit("rpc.opencode-claudesub-quotas.settings", { fullTokens: false });
+    expect(total()).toBe("25K");
   });
 
   test("shows the plan with a progress bar per limit and amounts in full", async () => {

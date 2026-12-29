@@ -236,7 +236,7 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
   );
 }
 
-export function SessionCard(props: { sessionID: string; prices: Prices }) {
+export function SessionCard(props: { sessionID: string; prices: Prices; fullTokens: boolean }) {
   const context = usePlugin();
   const data = context.data;
 
@@ -322,7 +322,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
                 {` ${line.label}`}
               </text>
             }
-            right={<text fg={line.color}>{formatTokens(line.value)}</text>}
+            right={<text fg={line.color}>{formatTokens(line.value, props.fullTokens)}</text>}
           />
         )}
       </For>
@@ -342,7 +342,11 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
         <text fg={context.theme.hue.accent[500]}>{sparkline(replies(), WIDTH)}</text>
         <Row
           left={<text fg={labelColor(context.theme)}>output per reply</text>}
-          right={<text fg={labelColor(context.theme)}>{`max ${formatTokens(Math.max(...replies()))}`}</text>}
+          right={
+            <text
+              fg={labelColor(context.theme)}
+            >{`max ${formatTokens(Math.max(...replies()), props.fullTokens)}`}</text>
+          }
         />
       </Show>
     </Card>
