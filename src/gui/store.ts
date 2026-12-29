@@ -1,6 +1,7 @@
 import type { OpenCodeEvent } from "@opencode/client";
 import { createActivityTracker, createReplyWatcher, hasFailed } from "../activity.js";
 import type { LimitsOutput, PricesOutput, SettingsInput } from "../rpc.js";
+import { MAX_REPLIES } from "../graphics.js";
 import { PAGE_SIZE as PAGE, readEarlierUsage, splitByModel, type ModelUsage } from "../models.js";
 import { roundTokens, type Round } from "../round.js";
 import { isSameModel, modelKey, type Prices, type Tokens } from "../session.js";
@@ -11,7 +12,6 @@ export const REPLY_MIN_AGE_MS = 15_000;
 /** Failed questions in a row before saying that the server part is missing. */
 const PATIENCE = 3;
 const RETRY_S = 5;
-const MAX_REPLIES = 34;
 /** Rounds with more messages than this show no tokens. */
 const MAX_ROUND_PAGES = 15;
 

@@ -7,6 +7,8 @@ export type UiNode = unknown;
 export type UiProps = Record<string, unknown>;
 
 export interface Ui {
+  /** Its children stack on top of each other. */
+  box(props: UiProps, children?: UiNode[]): UiNode;
   col(props: UiProps, children?: UiNode[]): UiNode;
   row(props: UiProps, children?: UiNode[]): UiNode;
   text(content: string, props?: UiProps): UiNode;

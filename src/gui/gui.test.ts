@@ -138,6 +138,7 @@ async function start(
   const asked: Array<{ id: string; maxAgeMs: number | null }> = [];
   const opened: unknown[] = [];
   const pages: string[] = [];
+  const paths: string[] = [];
   if (options.isNew) for (const item of Object.values(sessions)) item.tokens = tokens(0, 0, 0);
   for (const id of Object.keys(options.working ?? {})) sessions[id].time.busy = options.busyMs;
   const events = signal<[{ type: string; data: unknown }]>();
@@ -157,6 +158,7 @@ async function start(
   let slot: any;
 
   function get(path: string): unknown {
+    paths.push(path);
     if (path === "/api/session/active") return { data: options.working ?? {} };
     const history = /^\/api\/session\/(\w+)\/message\?(?:order=desc&)?limit=\d+(?:&cursor=(\d+))?$/.exec(path);
     if (history) {
@@ -252,6 +254,7 @@ async function start(
     asked,
     opened,
     pages,
+    paths,
     fired: () => fired,
     draw: (width = 1440): Node | null =>
       slot.render({ Memo: (_: string, __: string, build: () => Node) => build() }, { width }),
@@ -344,6 +347,37 @@ describe("the column", () => {
     expect(words).toContain("Resets in 13h");
     const bars = all(app.draw()).filter((item) => item.type === "progressBar");
     expect(bars.map((bar) => [bar.props["value"], bar.props["tone"]])).toEqual([[77, "warning"]]);
+  });
+
+  test("marks how much of the window is gone, over the bar", async () => {
+    const hour = 3_600_000;
+    const at = (hours: number) => new Date(NOW + hours * hour + 50_000).toISOString();
+    const row = { id: "a", percent: 40, severity: "normal" as const, windowMs: 5 * hour };
+    const rows = [
+      { ...row, label: "Half", resetsAt: at(2.5) },
+      { ...row, label: "Start", resetsAt: at(5) },
+      { ...row, label: "Past", resetsAt: at(-1) },
+      { ...row, label: "Unknown", resetsAt: at(1), windowMs: undefined },
+    ];
+    const app = await start({ limits: { ...LIMITS, rows: rows as never } });
+    const markOf = (label: string) => {
+      const item = all(app.draw()).find((node) => node.props["key"] === label)!;
+      // The bar itself stays the app's.
+      expect(all(item).filter((node) => node.type === "progressBar")).toHaveLength(1);
+      return all(item).find((node) => node.props["pin"])?.props["pin"].left;
+    };
+    const width = 249;
+    expect(markOf("Half")).toBe(Math.floor(width / 2) - 1);
+    expect(markOf("Start")).toBe(1);
+    expect(markOf("Past")).toBe(width - 2);
+    expect(markOf("Unknown")).toBeUndefined();
+  });
+
+  test("reads as many replies as the terminal's chart draws", async () => {
+    const app = await start();
+    expect(app.paths.filter((path) => path.includes("root/message?type=assistant&order=desc&limit=33"))).toHaveLength(
+      1,
+    );
   });
 
   test("tells other models, old numbers and unused limits like the terminal", async () => {

@@ -16,7 +16,18 @@ import {
   isUnusedModel,
   planTitle,
 } from "./format.js";
-import { barCells, EMPTY, effortDots, FULL, PACE, paceCell, ROUND_END, ROUND_START, sparkline } from "./graphics.js";
+import {
+  barCells,
+  EMPTY,
+  effortDots,
+  FULL,
+  MAX_REPLIES,
+  PACE,
+  paceCell,
+  ROUND_END,
+  ROUND_START,
+  sparkline,
+} from "./graphics.js";
 import { planStyle, plasmaColor, type RGB } from "./plasma.js";
 import { createEarlierReader } from "./models-reader.js";
 import { splitByModel } from "./models.js";
@@ -287,7 +298,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices; fullToke
       .flatMap((message) =>
         message.type === "assistant" && message.tokens ? [message.tokens.output + message.tokens.reasoning] : [],
       )
-      .slice(-WIDTH),
+      .slice(-MAX_REPLIES),
   );
 
   const lines = createMemo(() => {
@@ -349,7 +360,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices; fullToke
         )}
       </Show>
       <Show when={replies().length > 1}>
-        <text fg={context.theme.hue.accent[500]}>{sparkline(replies(), WIDTH)}</text>
+        <text fg={context.theme.hue.accent[500]}>{sparkline(replies(), MAX_REPLIES)}</text>
         <Row
           left={<text fg={labelColor(context.theme)}>output per reply</text>}
           right={
