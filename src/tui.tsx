@@ -107,9 +107,16 @@ export default Plugin.define({
       ),
     });
 
+    /** Null is a provider without limits, and undefined one that hasn't answered yet. */
+    function whyNoLimits(state: null | undefined): string {
+      if (context.ui.router.current().type !== "session") return "Open a session to see its limits";
+      if (state === null) return "This provider doesn't tell its limits";
+      return "The limits are on their way, try again in a moment";
+    }
+
     function showPanel(title: string | null, duration: number) {
       const state = states()[current() ?? ""];
-      if (!state) return context.ui.toast.show({ message: "This provider doesn't tell its limits", variant: "info" });
+      if (!state) return context.ui.toast.show({ message: whyNoLimits(state), variant: "info" });
       context.ui.toast.show({
         title: title ?? (state.name === "Claude" ? "Claude plan" : state.name),
         message: renderPanel(state, Date.now()),

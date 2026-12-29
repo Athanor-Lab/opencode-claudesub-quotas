@@ -69,3 +69,20 @@ test("/quota shows the limits in a notification", async () => {
   expect(pretended.toasts[0]).toMatchObject({ title: "Claude plan", variant: "info" });
   expect(pretended.toasts[0]!.message).toContain("77%");
 });
+
+test("/quota says why there is nothing to show", async () => {
+  const pretended = createContext();
+  await start(pretended, null);
+  pretended.run("quota");
+  pretended.addSession({ id: "main" });
+  pretended.setRoute({ type: "session", sessionID: "main" });
+  // The answer comes a moment later, and then says that there are no limits.
+  pretended.run("quota");
+  await Bun.sleep(5);
+  pretended.run("quota");
+  expect(pretended.toasts.map((toast) => toast.message)).toEqual([
+    "Open a session to see its limits",
+    "The limits are on their way, try again in a moment",
+    "This provider doesn't tell its limits",
+  ]);
+});
