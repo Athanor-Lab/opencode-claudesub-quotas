@@ -212,3 +212,22 @@ export function targetOf(tool: ToolCall): string {
       .find((value) => typeof value === "string") ?? "";
   return (target as string).replace(/\s+/g, " ").trim();
 }
+
+export type AgentState = "running" | "waiting" | "failed";
+
+/**
+ * What the card says of a subagent, or null when it has nothing left to say: one that finished
+ * goes away, and one that failed stays until the next prompt, to be noticed. One that waits for
+ * subagents of its own hasn't finished.
+ */
+export function agentState(
+  agent: { outcome?: string; time: { idle?: number; updated: number } },
+  isRunning: boolean,
+  hasRunningAgents: boolean,
+  lastPromptMs: number,
+): AgentState | null {
+  if (isRunning) return "running";
+  if (hasRunningAgents) return "waiting";
+  const hasFailed = agent.outcome === "failed" || agent.outcome === "interrupted";
+  return hasFailed && (agent.time.idle ?? agent.time.updated) >= lastPromptMs ? "failed" : null;
+}

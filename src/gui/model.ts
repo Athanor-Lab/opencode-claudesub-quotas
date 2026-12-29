@@ -1,5 +1,5 @@
 /** What the three cards say. No UI here, so it can be tested on its own. */
-import { estimateTokens, pathOf, speedOf, targetOf, type ToolCall } from "../activity.js";
+import { agentState, estimateTokens, pathOf, speedOf, targetOf, type AgentState, type ToolCall } from "../activity.js";
 import {
   errorText,
   formatAmount,
@@ -155,31 +155,31 @@ function sessionLines(store: Store, root: string, now: number): Line[] {
   return lines;
 }
 
-/** Running subagents first, then those that finished since the last prompt, newest first. */
+/** Subagents at work first, then those that failed since the last prompt, newest first. */
 function agentLines(store: Store, root: string, now: number): Line[] {
-  const shown = store.descendants(root).filter((agent) => {
-    const { idle, updated } = agent.time;
-    return store.isRunning(agent.id) || (idle ?? updated) >= store.lastPromptMs(root);
+  const shown = store.descendants(root).flatMap((agent) => {
+    const hasRunningAgents = store.descendants(agent.id).some((item) => store.isRunning(item.id));
+    const state = agentState(agent, store.isRunning(agent.id), hasRunningAgents, store.lastPromptMs(root));
+    return state ? [{ agent, state }] : [];
   });
   const ordered = [
-    ...shown.filter((agent) => store.isRunning(agent.id)),
-    ...shown.filter((agent) => !store.isRunning(agent.id)).reverse(),
+    ...shown.filter(({ state }) => state !== "failed"),
+    ...shown.filter(({ state }) => state === "failed").reverse(),
   ];
-  return ordered.map((agent) => agentLine(store, agent, now));
+  return ordered.map(({ agent, state }) => agentLine(store, agent, state, now));
 }
 
-function agentLine(store: Store, agent: SessionInfo, now: number): Line {
-  const running = store.isRunning(agent.id);
+function agentLine(store: Store, agent: SessionInfo, state: AgentState, now: number): Line {
+  const failed = state === "failed";
   const { busy, idle, created, updated } = agent.time;
-  const failed = !running && (agent.outcome === "failed" || agent.outcome === "interrupted");
   const tokens = newTokens(sumTokens([{ modelName: "", tokens: agent.tokens, cost: 0 }]));
-  const step = running ? currentStep(store, agent.id) : failed ? agent.outcome : "done";
+  const step = failed ? agent.outcome : state === "waiting" ? state : currentStep(store, agent.id);
   return {
     kind: "agent",
     agentID: agent.id,
-    tone: running ? "running" : failed ? "danger" : "success",
+    tone: failed ? "danger" : "running",
     text: agent.title ?? "Subagent",
-    right: formatElapsed((running ? now : (idle ?? updated)) - (busy ?? created)),
+    right: formatElapsed((failed ? (idle ?? updated) : now) - (busy ?? created)),
     detail: { text: [agent.agent, step].filter(Boolean).join(" \u00b7 "), right: `${formatNumber(tokens)} tok` },
   };
 }

@@ -334,13 +334,20 @@ describe("activity", () => {
     expect(words).toContain("~125 tok");
     expect(words).toContain("notes/a.txt");
     expect(words).toContain("~2,000 tok");
-    expect(words).toContain("Review the change");
-    expect(words).toContain("general \u00b7 done");
-    expect(words).toContain("12,300 tok");
+    // It has already finished.
+    expect(words).not.toContain("Review the change");
 
+    await app.emit("session.execution.started", { sessionID: "child" });
+    const running = card(app.draw(), "Activity");
+    expect(running).toContain("Review the change");
+    expect(running).toContain("general \u00b7 working");
+    expect(running).toContain("12,300 tok");
     const row = all(app.draw()).find((item) => item.props["key"] === "agent-child")!;
     row.props["onPress"]();
     expect(app.opened).toEqual([{ sessionId: "child", server: "local" }]);
+
+    await app.emit("session.execution.succeeded", { sessionID: "child" });
+    expect(card(app.draw(), "Activity")).not.toContain("Review the change");
   });
 
   test("redraws by the clock only while something runs and the window has focus", async () => {

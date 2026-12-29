@@ -250,6 +250,14 @@ function targetOf(tool) {
   const target = ["description", "command", "pattern", "query", "url", "id"].map((key) => tool.input[key]).find((value) => typeof value === "string") ?? "";
   return target.replace(/\s+/g, " ").trim();
 }
+function agentState(agent, isRunning, hasRunningAgents, lastPromptMs) {
+  if (isRunning)
+    return "running";
+  if (hasRunningAgents)
+    return "waiting";
+  const hasFailed = agent.outcome === "failed" || agent.outcome === "interrupted";
+  return hasFailed && (agent.time.idle ?? agent.time.updated) >= lastPromptMs ? "failed" : null;
+}
 
 // src/session.ts
 function sumTokens(sessions) {
@@ -385,28 +393,28 @@ function sessionLines(store, root, now) {
   return lines;
 }
 function agentLines(store, root, now) {
-  const shown = store.descendants(root).filter((agent) => {
-    const { idle, updated } = agent.time;
-    return store.isRunning(agent.id) || (idle ?? updated) >= store.lastPromptMs(root);
+  const shown = store.descendants(root).flatMap((agent) => {
+    const hasRunningAgents = store.descendants(agent.id).some((item) => store.isRunning(item.id));
+    const state = agentState(agent, store.isRunning(agent.id), hasRunningAgents, store.lastPromptMs(root));
+    return state ? [{ agent, state }] : [];
   });
   const ordered = [
-    ...shown.filter((agent) => store.isRunning(agent.id)),
-    ...shown.filter((agent) => !store.isRunning(agent.id)).reverse()
+    ...shown.filter(({ state }) => state !== "failed"),
+    ...shown.filter(({ state }) => state === "failed").reverse()
   ];
-  return ordered.map((agent) => agentLine(store, agent, now));
+  return ordered.map(({ agent, state }) => agentLine(store, agent, state, now));
 }
-function agentLine(store, agent, now) {
-  const running = store.isRunning(agent.id);
+function agentLine(store, agent, state, now) {
+  const failed = state === "failed";
   const { busy, idle, created, updated } = agent.time;
-  const failed = !running && (agent.outcome === "failed" || agent.outcome === "interrupted");
   const tokens = newTokens(sumTokens([{ modelName: "", tokens: agent.tokens, cost: 0 }]));
-  const step = running ? currentStep(store, agent.id) : failed ? agent.outcome : "done";
+  const step = failed ? agent.outcome : state === "waiting" ? state : currentStep(store, agent.id);
   return {
     kind: "agent",
     agentID: agent.id,
-    tone: running ? "running" : failed ? "danger" : "success",
+    tone: failed ? "danger" : "running",
     text: agent.title ?? "Subagent",
-    right: formatElapsed((running ? now : idle ?? updated) - (busy ?? created)),
+    right: formatElapsed((failed ? idle ?? updated : now) - (busy ?? created)),
     detail: { text: [agent.agent, step].filter(Boolean).join(" · "), right: `${formatNumber(tokens)} tok` }
   };
 }

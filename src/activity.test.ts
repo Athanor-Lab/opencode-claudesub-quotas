@@ -1,6 +1,6 @@
 import type { OpenCodeEvent } from "@opencode/client";
 import { expect, test } from "bun:test";
-import { createActivityTracker, createReplyWatcher, pathOf, speedOf, targetOf } from "./activity.js";
+import { agentState, createActivityTracker, createReplyWatcher, pathOf, speedOf, targetOf } from "./activity.js";
 import { formatElapsed, truncateEnd, truncateStart } from "./format.js";
 
 const S = "ses_1";
@@ -16,7 +16,10 @@ function follow(...events: Array<[type: string, data?: object, atMs?: number]>) 
 test("a reply ends once per prompt, and subagents don't count", () => {
   const sessions: Record<string, { parentID?: string }> = { main: {}, agent: { parentID: "main" } };
   let prompt = "first";
-  const watch = createReplyWatcher((id) => sessions[id], () => prompt);
+  const watch = createReplyWatcher(
+    (id) => sessions[id],
+    () => prompt,
+  );
   const ends = (type: string, sessionID: string) => watch({ type, data: { sessionID } } as unknown as OpenCodeEvent);
 
   expect(ends("session.tool.success", "main")).toBe(false);
@@ -37,7 +40,11 @@ test("counts reasoning and reply while they stream", () => {
   ];
   expect(follow(...start).stream).toEqual({ kind: "reasoning", chars: 8, sinceMs: 0 });
   expect(follow(...start, ["session.reasoning.ended"]).stream).toBeNull();
-  expect(follow(...start, ["session.text.delta", { delta: "abc" }]).stream).toEqual({ kind: "reply", chars: 3, sinceMs: 0 });
+  expect(follow(...start, ["session.text.delta", { delta: "abc" }]).stream).toEqual({
+    kind: "reply",
+    chars: 3,
+    sinceMs: 0,
+  });
 });
 
 test("finds the file while its input is still streaming", () => {
@@ -93,4 +100,20 @@ test("formats times and long names", () => {
   expect([-5, 900, 61_000, 3_700_000].map(formatElapsed)).toEqual(["0s", "0s", "1m 01s", "1h 01m"]);
   expect(truncateStart("src/very/long.ts", 8)).toBe("\u2026long.ts");
   expect(truncateEnd("shell bun test", 8)).toBe("shell b\u2026");
+});
+
+test("a subagent leaves the card when it finishes, and one that failed stays until the next prompt", () => {
+  const agent = (outcome?: string) => ({ ...(outcome ? { outcome } : {}), time: { idle: 100, updated: 50 } });
+  expect(agentState(agent(), true, false, 0)).toBe("running");
+  expect(agentState(agent("succeeded"), false, false, 0)).toBeNull();
+  // Read from the server after a restart, without how it ended.
+  expect(agentState(agent(), false, false, 0)).toBeNull();
+  // Its own subagents still work, so it will go on.
+  expect(agentState(agent("succeeded"), false, true, 0)).toBe("waiting");
+  expect([agentState(agent("failed"), false, false, 90), agentState(agent("interrupted"), false, false, 90)]).toEqual([
+    "failed",
+    "failed",
+  ]);
+  expect(agentState(agent("failed"), false, false, 110)).toBeNull();
+  expect(agentState(agent("failed"), true, false, 110)).toBe("running");
 });
