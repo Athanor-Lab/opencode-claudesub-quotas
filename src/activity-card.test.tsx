@@ -1,7 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 import type { OpenCodeEvent } from "@opencode/client";
 import { describe, expect, test } from "bun:test";
-import { createContext, draw, tokens, type PretendedContext } from "./test-sidebar.js";
+import { createContext, draw, tokens, watchTimers, type PretendedContext } from "./test-sidebar.js";
 import { ActivityCard } from "./activity-card.js";
 import { createActivityTracker } from "./activity.js";
 
@@ -67,6 +67,27 @@ test("shows a subagent, which opens on click", async () => {
   expect(texts[1]).toMatch(/^  general \u00b7 done +12 tok$/);
   await screen.mockMouse.click(6, 1);
   expect(context.opened).toEqual([{ type: "session", sessionID: "child" }]);
+});
+
+test("has a timer only while something works, and draws once more at the end", async () => {
+  const timers = watchTimers(125);
+  const context = createContext();
+  context.addSession({ id: "main", messages: [user(0)] });
+  const { rows, emit } = await show(context);
+  expect(timers()).toBe(0);
+
+  context.addSession({ id: "child", parentID: "main", running: true });
+  expect(timers()).toBe(1);
+  context.setStore("active", "main", true);
+  expect(timers()).toBe(1);
+  context.setStore("active", { main: false, child: false });
+  // Comes right after the end, so only the last drawing shows it.
+  emit("session.tool.input.started", { id: "a", name: "write" });
+  emit("session.tool.called", { id: "a", input: { path: "/project/last.txt", content: "" } });
+  emit("session.tool.success", { id: "a" });
+  await Bun.sleep(300);
+  expect(timers()).toBe(0);
+  expect((await rows())[0]).toStartWith("\u2713 last.txt");
 });
 
 describe("a subagent's last round", () => {

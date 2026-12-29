@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { usePlugin } from "@opencode/plugin/tui";
-import { createMemo, createSignal, Index, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, Index, onCleanup, Show } from "solid-js";
 import { estimateTokens, pathOf, speedOf, targetOf, type ActivityTracker, type ToolCall } from "./activity.js";
 import { Card, labelColor, Row, SCROLL_WIDTH } from "./cards.js";
 import { descendants } from "./family.js";
@@ -40,19 +40,23 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   );
   const tokensOf = createRoundReader(sessions.message, context.client.message);
   const isRunning = (id: string) => sessions.status(id) === "running";
-  const agents = createMemo(() => {
-    now();
-    return descendants(sessions, props.sessionID);
-  });
+  const agents = createMemo(() => descendants(sessions, props.sessionID));
 
-  // Redraws only while something runs, plus once more to show how it ended.
-  let wasRunning = true;
-  const timer = setInterval(() => {
-    const running = isRunning(props.sessionID) || descendants(sessions, props.sessionID).some(isRunning);
-    if (running || wasRunning) setNow(Date.now());
-    wasRunning = running;
-  }, FRAME_MS);
-  onCleanup(() => clearInterval(timer));
+  // Redraws only while something works, plus once more to show how it ended.
+  const isWorking = createMemo(() => [props.sessionID, ...agents()].some(isRunning));
+  let timer: Timer | undefined;
+  createEffect(() => {
+    if (!isWorking()) return;
+    timer ??= setInterval(() => {
+      setNow(Date.now());
+      if (!isWorking()) stopTimer();
+    }, FRAME_MS);
+  });
+  function stopTimer() {
+    clearInterval(timer);
+    timer = undefined;
+  }
+  onCleanup(stopTimer);
 
   const lines = createMemo(() => [...sessionLines(now()), ...agentLines(now())]);
 

@@ -192,10 +192,27 @@ export function createContext(options: Record<string, unknown> = {}) {
 
 export type PretendedContext = ReturnType<typeof createContext>;
 
-const cleanups: Array<() => Promise<void>> = [];
+const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
   for (const clean of cleanups.splice(0)) await clean();
 });
+
+/** Tells how many timers with a certain pace are going, from now to the end of the test. */
+export function watchTimers(paceMs: number): () => number {
+  const going = new Set<unknown>();
+  const { setInterval, clearInterval } = globalThis;
+  globalThis.setInterval = ((run: () => void, ms: number) => {
+    const timer = setInterval(run, ms);
+    if (ms === paceMs) going.add(timer);
+    return timer;
+  }) as typeof globalThis.setInterval;
+  globalThis.clearInterval = ((timer: Timer) => {
+    going.delete(timer);
+    clearInterval(timer);
+  }) as typeof globalThis.clearInterval;
+  cleanups.push(() => void Object.assign(globalThis, { setInterval, clearInterval }));
+  return () => going.size;
+}
 
 /** Draws a card in the given width. */
 export async function draw({ context }: PretendedContext, card: () => JSX.Element, width = CONTENT_WIDTH) {

@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, test } from "bun:test";
-import { createContext, draw, FOOTER_WIDTH, tokens } from "./test-sidebar.js";
+import { createContext, draw, FOOTER_WIDTH, tokens, watchTimers } from "./test-sidebar.js";
 import { PlanCard, SessionCard } from "./cards.js";
 import { parsePrices } from "./session.js";
 import type { QuotaRow, QuotaState } from "./types.js";
@@ -101,6 +101,25 @@ describe("plan", () => {
     const texts = await rows();
     expect(texts[0]).toMatch(/^One +1%$/);
     expect(texts.at(-1)).toMatch(/^\u21bb resets in 13h +\w{3} \d\d:\d\d$/);
+  });
+
+  test("has a timer only while the plan's name moves", async () => {
+    const timers = watchTimers(100);
+    await drawPlan({}, { animate: false });
+    await drawPlan({ plan: "Free" });
+    await drawPlan({ plan: null });
+    expect(timers()).toBe(0);
+    const pretended = createContext();
+    const { screen } = await draw(pretended, () => <PlanCard state={plan()} now={NOW} />, FOOTER_WIDTH);
+    expect(timers()).toBe(1);
+    // Nor while nobody looks.
+    pretended.listeners.blur.forEach((run) => run());
+    expect(timers()).toBe(0);
+    pretended.listeners.focus.forEach((run) => run());
+    expect(timers()).toBe(1);
+    await screen.dispose();
+    expect(timers()).toBe(0);
+    expect(pretended.listeners.focus.size + pretended.listeners.blur.size).toBe(0);
   });
 
   test("says that it is loading, and what went wrong", async () => {

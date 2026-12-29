@@ -3,7 +3,7 @@ import { usePlugin } from "@opencode/plugin/tui";
 import type { ResolvedTheme } from "@opencode/theme/tui";
 import { RGBA } from "@opentui/core";
 import type { JSX } from "@opentui/solid";
-import { createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
 import { descendants } from "./family.js";
 import {
   errorText,
@@ -106,16 +106,17 @@ function PlanName(props: { plan: string; isClaude: boolean }) {
     return { symbol: "\u25c6", palette: [accent, accent, rgb(context.theme.text.base)] };
   });
 
-  let focused = true;
-  const onFocus = () => (focused = true);
-  const onBlur = () => (focused = false);
+  const [focused, setFocused] = createSignal(true);
+  const onFocus = () => setFocused(true);
+  const onBlur = () => setFocused(false);
   context.renderer.on("focus", onFocus);
   context.renderer.on("blur", onBlur);
-  const timer = setInterval(() => {
-    if (focused && context.options["animate"] !== false && style().palette.length > 1) setTime(Date.now());
-  }, PLASMA_FRAME_MS);
+  createEffect(() => {
+    if (!focused() || context.options["animate"] === false || style().palette.length < 2) return;
+    const timer = setInterval(() => setTime(Date.now()), PLASMA_FRAME_MS);
+    onCleanup(() => clearInterval(timer));
+  });
   onCleanup(() => {
-    clearInterval(timer);
     context.renderer.off("focus", onFocus);
     context.renderer.off("blur", onBlur);
   });
