@@ -33,7 +33,7 @@ async function show(id: string, answers: Record<string, unknown>, credential = K
   const result = await fetchLimits(connectorOf(id)!, id, credential);
   if (!result.ok) return result.error;
   const rows = result.rows.map(({ label, percent, amount, resetsAt }) =>
-    [label, percent === null ? formatAmount(amount!).replace(",", ".") : `${Math.round(percent * 10) / 10}%`, resetsAt === SOON ? "reset" : ""].join(" ").trim(),
+    [label, percent === null ? formatAmount(amount!) : `${Math.round(percent * 10) / 10}%`, resetsAt === SOON ? "reset" : ""].join(" ").trim(),
   );
   return [...(result.plan ? [`plan ${result.plan}`] : []), ...rows];
 }

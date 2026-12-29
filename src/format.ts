@@ -1,22 +1,10 @@
 import type { Amount, QuotaRow, QuotaState } from "./types.js";
 
-const locale = numberLocale();
-const integers = new Intl.NumberFormat(locale, { useGrouping: "always" });
-const cents = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-/** The terminal's locale. Bun always reports en-US. */
-function numberLocale(): string {
-  const { LC_ALL, LC_NUMERIC, LANG } = process.env;
-  const name = (LC_ALL || LC_NUMERIC || LANG || "").split(".")[0]!.replace("_", "-");
-  try {
-    return Intl.getCanonicalLocales(name)[0] ?? "en-US";
-  } catch {
-    return "en-US";
-  }
-}
+const numbers = new Intl.NumberFormat("en-US");
+const cents = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export function formatNumber(value: number): string {
-  return integers.format(value);
+  return numbers.format(value);
 }
 
 export function formatDollars(value: number): string {

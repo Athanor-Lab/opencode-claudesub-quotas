@@ -60,7 +60,7 @@ describe("Session", () => {
     };
     expect(await inputOf("agent")).toBe("230");
     expect(await inputOf("helper")).toBe("30");
-    expect(await inputOf("main")).toMatch(/^1.?234$/);
+    expect(await inputOf("main")).toBe("1,234");
   });
 
   test("a subagent without a price doesn't hide the cost of the others", async () => {
@@ -69,7 +69,7 @@ describe("Session", () => {
     context.addSession({ id: "main", tokens: tokens(1_000_000) });
     context.addSession({ id: "agent", parentID: "main", model, tokens: tokens(5) });
     const main = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} />);
-    expect((await main.rows()).at(-1)).toMatch(/^\$ list price +\u2265 \$4.00$/);
+    expect((await main.rows()).at(-1)).toMatch(/^\$ list price +\u2265 \$4\.00$/);
     const agent = await draw(context, () => <SessionCard sessionID="agent" prices={PRICES} />);
     expect((await agent.rows()).at(-1)).toMatch(/cache read/);
   });
@@ -111,7 +111,7 @@ test.each(LONG_NAMES)("a long name stays on its row: %s", async (name) => {
   expect(texts).toHaveLength(5);
   expect(texts[0]).toMatch(/\u2026 \u21bb 2h +100%$/);
   expect(texts[2]).toMatch(/\u2026 \u21bb 6d\S* *\S* +3%$/);
-  expect(texts[4]).toMatch(/\u2026 +1.234.5 points$/);
+  expect(texts[4]).toMatch(/\u2026 +1,234\.5 points$/);
 
   const failed = await drawPlan({ name, plan: name, rows: [], fetchedAtMs: null, error: "format" });
   expect(await failed.rows()).toHaveLength(3);
