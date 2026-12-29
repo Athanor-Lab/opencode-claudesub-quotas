@@ -48,6 +48,21 @@ describe("Session", () => {
     expect((await rows())[0]).toEndWith("\u25cf\u25cf\u25cf\u25cb\u25cb high");
   });
 
+  test("counts the open session and what is below it, not its whole family", async () => {
+    const context = createContext();
+    context.addSession({ id: "main", tokens: tokens(1000) });
+    context.addSession({ id: "agent", parentID: "main", tokens: tokens(200) });
+    context.addSession({ id: "helper", parentID: "agent", tokens: tokens(30) });
+    context.addSession({ id: "other", parentID: "main", tokens: tokens(4) });
+    const inputOf = async (sessionID: string) => {
+      const { rows } = await draw(context, () => <SessionCard sessionID={sessionID} prices={PRICES} />);
+      return (await rows())[1]!.split(/\s+/).at(-1);
+    };
+    expect(await inputOf("agent")).toBe("230");
+    expect(await inputOf("helper")).toBe("30");
+    expect(await inputOf("main")).toMatch(/^1.?234$/);
+  });
+
   test("draws the replies once there are two", async () => {
     const context = createContext();
     const reply = (output: number) => ({ type: "assistant", tokens: tokens(0, output), time: { created: 0 } });

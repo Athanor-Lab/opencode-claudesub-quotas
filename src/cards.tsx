@@ -4,6 +4,7 @@ import type { ResolvedTheme } from "@opencode/theme/tui";
 import { RGBA } from "@opentui/core";
 import type { JSX } from "@opentui/solid";
 import { createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
+import { descendants } from "./family.js";
 import {
   errorText,
   formatAmount,
@@ -222,7 +223,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices }) {
 
   // The session and its subagents.
   const usage = createMemo(() =>
-    data.session.family(props.sessionID).flatMap((id) => {
+    [props.sessionID, ...descendants(data.session, props.sessionID)].flatMap((id) => {
       const session = data.session.get(id);
       if (!session) return [];
       return [{ modelName: session.model ? modelName(session.model) : "", tokens: session.tokens, cost: session.cost }];

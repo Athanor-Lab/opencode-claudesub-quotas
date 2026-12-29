@@ -3,6 +3,7 @@ import { usePlugin } from "@opencode/plugin/tui";
 import { createMemo, createSignal, Index, onCleanup, Show } from "solid-js";
 import { estimateTokens, pathOf, speedOf, targetOf, type ActivityTracker, type ToolCall } from "./activity.js";
 import { Card, labelColor, Row, SCROLL_WIDTH } from "./cards.js";
+import { descendants } from "./family.js";
 import { formatElapsed, formatNumber, truncateEnd, truncateStart } from "./format.js";
 import { sparkline, spinner } from "./graphics.js";
 import { newTokens, sumTokens } from "./session.js";
@@ -39,26 +40,17 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   const isRunning = (id: string) => sessions.status(id) === "running";
   const agents = createMemo(() => {
     now();
-    return descendants(props.sessionID);
+    return descendants(sessions, props.sessionID);
   });
 
   // Redraws only while something runs, plus once more to show how it ended.
   let wasRunning = true;
   const timer = setInterval(() => {
-    const running = isRunning(props.sessionID) || descendants(props.sessionID).some(isRunning);
+    const running = isRunning(props.sessionID) || descendants(sessions, props.sessionID).some(isRunning);
     if (running || wasRunning) setNow(Date.now());
     wasRunning = running;
   }, FRAME_MS);
   onCleanup(() => clearInterval(timer));
-
-  function descendants(rootID: string): string[] {
-    const family = sessions.family(rootID);
-    const below = (id: string): boolean => {
-      const parentID = sessions.get(id)?.parentID;
-      return parentID !== undefined && (parentID === rootID || (family.includes(parentID) && below(parentID)));
-    };
-    return family.filter((id) => id !== rootID && below(id));
-  }
 
   const lines = createMemo(() => [...sessionLines(now()), ...agentLines(now())]);
 
