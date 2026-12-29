@@ -94,3 +94,9 @@ test("formats times and long names", () => {
   expect(truncateStart("src/very/long.ts", 8)).toBe("\u2026long.ts");
   expect(truncateEnd("shell bun test", 8)).toBe("shell b\u2026");
 });
+
+test("a path with a broken escape is not known, and doesn't throw", () => {
+  const call = (raw: string) => pathOf({ id: "a", name: "write", input: null, raw, chars: raw.length, sinceMs: 0 });
+  expect(call(String.raw`{"path":"C:\users\nico.txt"`)).toBeNull();
+  expect(call(String.raw`{"path":"C:\\users\\nico.txt"`)).toBe(String.raw`C:\users\nico.txt`);
+});

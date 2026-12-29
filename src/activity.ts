@@ -190,7 +190,13 @@ export function pathOf(tool: ToolCall): string | null {
     return typeof patch === "string" ? patchedFile(patch) : null;
   }
   const match = /"(?:path|filePath)"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(tool.raw);
-  return match ? (JSON.parse(match[1]!) as string) : patchedFile(tool.raw);
+  if (!match) return patchedFile(tool.raw);
+  try {
+    return JSON.parse(match[1]!) as string;
+  } catch {
+    // Models sometimes leave a backslash alone.
+    return null;
+  }
 }
 
 function patchedFile(patch: string): string | null {
