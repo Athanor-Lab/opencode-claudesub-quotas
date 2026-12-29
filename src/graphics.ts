@@ -14,7 +14,10 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /** Draws a solid bar, one string per cell. The dots of OpenCode's own scanner fill the rest. */
 export function barCells(percent: number, width: number): string[] {
   const value = clampPercent(percent);
-  const eighths = value === 0 ? 0 : Math.max(1, Math.round((value / 100) * width * 8));
+  const full = width * 8;
+  // Only 0 is empty, and only 100 is full.
+  const eighths =
+    value % 100 === 0 ? (value / 100) * full : Math.min(full - 1, Math.max(1, Math.round((value / 100) * full)));
   return Array.from({ length: width }, (_, cell) => EIGHTHS[Math.min(8, eighths - cell * 8) - 1] ?? EMPTY);
 }
 

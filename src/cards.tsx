@@ -10,6 +10,7 @@ import {
   errorText,
   formatAmount,
   formatDollars,
+  formatPercent,
   formatTokens,
   formatResetCountdown,
   formatResetDay,
@@ -164,7 +165,7 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
   const countdownOf = (row: QuotaRow) =>
     sharedReset() || !row.resetsAt ? "" : ` \u21bb ${formatResetCountdown(row.resetsAt, props.now)}`;
   const valueOf = (row: QuotaRow) =>
-    row.percent === null ? (row.amount ? formatAmount(row.amount) : "") : `${Math.round(row.percent)}%`;
+    row.percent === null ? (row.amount ? formatAmount(row.amount) : "") : formatPercent(row.percent);
   // Being rate limited doesn't matter while the numbers are recent.
   const error = createMemo(() => {
     const { error: reason, fetchedAtMs } = props.state;

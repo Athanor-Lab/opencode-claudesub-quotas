@@ -20,6 +20,12 @@ export function formatDollars(value: number): string {
   return `$${cents.format(value)}`;
 }
 
+/** Whole percentages. Only a limit that isn't used says 0%, and only one that is used up says 100%. */
+export function formatPercent(percent: number): string {
+  if (percent > 0 && percent < 1) return "<1%";
+  return `${percent < 100 ? Math.min(99, Math.round(percent)) : 100}%`;
+}
+
 /** "$12.40", "¥110.00" or "1,500 points". */
 export function formatAmount({ value, unit }: Amount): string {
   if (!/^[A-Z]{3}$/.test(unit)) return `${formatNumber(Math.round(value * 100) / 100)} ${unit}`;
@@ -109,7 +115,8 @@ function truncate(text: string, width: number, join: (kept: string[]) => string,
 }
 
 export function renderBar(percent: number, width: number): string {
-  const filled = Math.round((clampPercent(percent) / 100) * width);
+  const value = clampPercent(percent);
+  const filled = Math.min(Math.round((value / 100) * width), value < 100 ? width - 1 : width);
   return "\u2588".repeat(filled) + "\u2591".repeat(width - filled);
 }
 
@@ -149,7 +156,7 @@ export function renderBoxedPanel(state: QuotaState, nowMs: number): string {
 
 function renderLine(row: QuotaRow, labelWidth: number, nowMs: number): string {
   if (row.percent === null) return `${row.label.padEnd(labelWidth)}  ${row.amount ? formatAmount(row.amount) : "--"}`;
-  const percent = `${Math.round(row.percent)}%`.padStart(4);
+  const percent = formatPercent(row.percent).padStart(4);
   const reset = formatResetCountdown(row.resetsAt, nowMs);
   return `${row.label.padEnd(labelWidth)}  ${renderBar(row.percent, 12)} ${percent}  resets ${reset}`;
 }

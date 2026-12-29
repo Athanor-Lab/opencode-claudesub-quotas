@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
 import { describe, expect, test } from "bun:test";
-import { createContext, draw, FOOTER_WIDTH, tokens, watchTimers } from "./test-sidebar.js";
+import { createContext, draw, FOOTER_WIDTH, THEME, tokens, watchTimers } from "./test-sidebar.js";
 import { PlanCard, SessionCard } from "./cards.js";
 import { parsePrices } from "./session.js";
 import type { QuotaRow, QuotaState } from "./types.js";
@@ -131,6 +131,16 @@ describe("plan", () => {
     expect(texts[0]).toMatch(/^Plan +\u2726 Ultra$/);
     expect(texts[2]).toMatch(/^5-hour limit \u21bb 2h +34%$/);
     expect(texts[4]).toMatch(/^Weekly \u00b7 all models \u21bb 13h +77%$/);
+  });
+
+  test("a limit that is almost used up doesn't look used up", async () => {
+    const card = await drawPlan({ plan: null, rows: [row("Almost", 99.8), row("Barely", 0.2)] });
+    const texts = await card.rows();
+    expect(texts[0]).toMatch(/ 99%$/);
+    expect(texts[2]).toMatch(/ <1%$/);
+    const { lines } = card.screen.captureSpans();
+    const end = lines[2]!.spans.find((span) => span.text === "\ue0b4");
+    expect(end!.fg.toInts()).not.toEqual(THEME.text.feedback.error.base.toInts());
   });
 
   test("limits that reset together share one line", async () => {

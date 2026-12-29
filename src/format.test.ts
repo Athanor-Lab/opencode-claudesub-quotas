@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test";
-import { formatAmount, formatDollars, formatNumber, formatTokens } from "./format.js";
+import {
+  formatAmount,
+  formatDollars,
+  formatNumber,
+  formatPercent,
+  formatTokens,
+  renderBar,
+  renderPanel,
+} from "./format.js";
+import { barCells } from "./graphics.js";
 
 test("writes numbers in English, whatever the terminal speaks", () => {
   expect(formatNumber(1_234_567)).toBe("1,234,567");
@@ -12,6 +21,32 @@ test("shortens tokens to thousands and millions", () => {
   const shown = (values: number[]) => values.map(formatTokens);
   expect(shown([0, 7, 999])).toEqual(["0", "7", "999"]);
   expect(shown([1_000, 1_499, 1_500, 107_300, 999_499])).toEqual(["1K", "1K", "2K", "107K", "999K"]);
-  expect(shown([999_500, 999_950, 1_000_000, 6_440_000, 33_400_000])).toEqual(["1.0M", "1.0M", "1.0M", "6.4M", "33.4M"]);
+  expect(shown([999_500, 999_950, 1_000_000, 6_440_000, 33_400_000])).toEqual([
+    "1.0M",
+    "1.0M",
+    "1.0M",
+    "6.4M",
+    "33.4M",
+  ]);
   expect(shown([99_940_000, 99_950_000, 100_000_000, 790_400_000])).toEqual(["99.9M", "100M", "100M", "790M"]);
+});
+
+test("percentages are 0% and 100% only when they really are", () => {
+  expect([0, 0.04, 0.6, 1, 1.4, 50.5].map(formatPercent)).toEqual(["0%", "<1%", "<1%", "1%", "1%", "51%"]);
+  expect([98.6, 99.4, 99.6, 99.99, 100].map(formatPercent)).toEqual(["99%", "99%", "99%", "99%", "100%"]);
+});
+
+test("a bar is full only at 100%", () => {
+  expect(barCells(99.99, 4).join("")).toBe("\u2588\u2588\u2588\u2589");
+  expect(barCells(100, 4).join("")).toBe("\u2588\u2588\u2588\u2588");
+  expect(renderBar(99.99, 4)).toBe("\u2588\u2588\u2588\u2591");
+  expect(renderBar(100, 4)).toBe("\u2588\u2588\u2588\u2588");
+});
+
+test("the terminal's panel follows the same rule", () => {
+  const row = (percent: number) => ({ id: "a", label: "Week", percent, resetsAt: null, severity: "normal" }) as const;
+  const state = { name: "Claude", rows: [row(99.7), row(0.2), row(100)], plan: null, fetchedAtMs: 0, error: null };
+  const lines = renderPanel(state, 0).split("\n");
+  expect(lines.map((line) => /\S+%/.exec(line)?.[0])).toEqual(["99%", "<1%", "100%"]);
+  expect(new Set(lines.map((line) => line.indexOf("resets"))).size).toBe(1);
 });
