@@ -16,7 +16,7 @@ export async function fetchUsage(): Promise<FetchResult> {
       headers: {
         Authorization: `Bearer ${auth.token}`,
         "anthropic-beta": "oauth-2025-04-20",
-        "User-Agent": "opencode-claudesub-quotas/0.2.0",
+        "User-Agent": "opencode-claudesub-quotas/0.3.0",
       },
       signal: AbortSignal.timeout(API_TIMEOUT_MS),
     });

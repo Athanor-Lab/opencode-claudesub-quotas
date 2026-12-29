@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-import { refresh } from "./cache.js";
 import { renderBoxedPanel, renderPanel } from "./format.js";
+import { CLAUDE_ID, createLimits } from "./limits.js";
 
 const DEFAULT_INTERVAL_MS = 90_000;
 
@@ -10,8 +10,11 @@ const render = args.includes("--desktop") ? renderBoxedPanel : renderPanel;
 const interval = Number(args[args.indexOf("--interval") + 1]);
 const intervalMs = args.includes("--interval") && interval >= 5_000 ? interval : DEFAULT_INTERVAL_MS;
 
+const limits = createLimits();
+
 async function print() {
-  const state = await refresh(intervalMs);
+  // Claude always has a state, because its login is Claude Code's.
+  const state = (await limits.get(CLAUDE_ID, intervalMs, async () => undefined))!;
   if (watch) process.stdout.write("\x1b[2J\x1b[H");
   console.log(render(state, Date.now()));
   return state;

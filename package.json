@@ -1,7 +1,7 @@
 {
   "name": "opencode-claudesub-quotas",
-  "version": "0.2.0",
-  "description": "Claude subscription limits in the OpenCode sidebar",
+  "version": "0.3.0",
+  "description": "Plan limits and balances of your AI providers in the OpenCode sidebar",
   "type": "module",
   "bin": {
     "quota-panel": "./src/cli.ts"

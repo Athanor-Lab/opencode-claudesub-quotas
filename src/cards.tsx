@@ -6,13 +6,14 @@ import type { JSX } from "@opentui/solid";
 import { createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
 import {
   errorText,
+  formatAmount,
   formatDollars,
   formatNumber,
   formatResetCountdown,
   formatResetDay,
 } from "./format.js";
 import { barCells, EMPTY, effortDots, FULL, ROUND_END, ROUND_START, sparkline } from "./graphics.js";
-import { planStyle, plasmaColor } from "./plasma.js";
+import { planStyle, plasmaColor, type RGB } from "./plasma.js";
 import { costOf, newTokens, sumTokens, type Prices } from "./session.js";
 import type { QuotaRow, QuotaState } from "./types.js";
 
@@ -93,11 +94,16 @@ function mix(from: RGBA, to: RGBA, amount: number): RGBA {
   return RGBA.fromInts(channel(0), channel(1), channel(2));
 }
 
-/** The plan's name in Anthropic's colors, which flow while the terminal has focus. */
-function PlanName(props: { plan: string }) {
+/** The plan's name in Anthropic's colors, or the theme's for other providers. They flow while the terminal has focus. */
+function PlanName(props: { plan: string; isClaude: boolean }) {
   const context = usePlugin();
   const [time, setTime] = createSignal(Date.now());
-  const style = createMemo(() => planStyle(props.plan, context.themeMode));
+  const style = createMemo(() => {
+    if (props.isClaude) return planStyle(props.plan, context.themeMode);
+    const rgb = (color: RGBA) => color.toInts().slice(0, 3) as unknown as RGB;
+    const accent = rgb(context.theme.hue.accent[500]);
+    return { symbol: "\u25c6", palette: [accent, accent, rgb(context.theme.text.base)] };
+  });
 
   let focused = true;
   const onFocus = () => (focused = true);
@@ -136,7 +142,7 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
   };
   // Limits that reset together share one line at the bottom.
   const sharedReset = createMemo(() => {
-    const [first, ...others] = props.state.rows;
+    const [first, ...others] = props.state.rows.filter((row) => row.percent !== null);
     return first?.resetsAt && others.every((row) => row.resetsAt === first.resetsAt) ? first.resetsAt : null;
   });
   // Being rate limited doesn't matter while the numbers are recent.
@@ -146,11 +152,11 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
     return reason === "rate_limited" && recent ? null : reason;
   });
   return (
-    <Card title="Claude plan">
+    <Card title={props.state.name === "Claude" ? "Claude plan" : props.state.name}>
       <Show when={props.state.plan}>
         {(plan) => (
           <box paddingBottom={1}>
-            <Row left={<text fg={label()}>Plan</text>} right={<PlanName plan={plan()} />} />
+            <Row left={<text fg={label()}>Plan</text>} right={<PlanName plan={plan()} isClaude={props.state.name === "Claude"} />} />
           </box>
         )}
       </Show>
@@ -162,17 +168,19 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
                 <text fg={context.theme.text.base}>
                   {row.label}
                   <span style={{ fg: label() }}>
-                    {sharedReset() ? "" : ` \u21bb ${formatResetCountdown(row.resetsAt, props.now)}`}
+                    {sharedReset() || !row.resetsAt ? "" : ` \u21bb ${formatResetCountdown(row.resetsAt, props.now)}`}
                   </span>
                 </text>
               }
               right={
                 <text fg={percentColor(row)}>
-                  <b>{`${Math.round(row.percent)}%`}</b>
+                  <b>{row.percent === null ? (row.amount ? formatAmount(row.amount) : "") : `${Math.round(row.percent)}%`}</b>
                 </text>
               }
             />
-            <LimitBar percent={row.percent} />
+            <Show when={row.percent !== null}>
+              <LimitBar percent={row.percent!} />
+            </Show>
           </box>
         )}
       </For>
@@ -187,7 +195,9 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
         )}
       </Show>
       <Show when={error()}>
-        {(reason) => <text fg={context.theme.text.feedback.warning.base}>{errorText(reason())}</text>}
+        {(reason) => (
+          <text fg={context.theme.text.feedback.warning.base}>{errorText({ name: props.state.name, error: reason() })}</text>
+        )}
       </Show>
       <Show when={!props.state.error && props.state.rows.length === 0}>
         <text fg={label()}>Loading...</text>

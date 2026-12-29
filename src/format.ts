@@ -1,12 +1,4 @@
-import type { QuotaError, QuotaRow, QuotaState } from "./types.js";
-
-const ERROR_TEXT: Record<QuotaError, string> = {
-  no_credentials: "Not signed in: claude auth login",
-  expired: "Login expired: run claude once",
-  rate_limited: "Rate limited, retrying later",
-  network: "Can't reach Anthropic",
-  format: "Unknown response from Anthropic",
-};
+import type { Amount, QuotaRow, QuotaState } from "./types.js";
 
 const locale = numberLocale();
 const integers = new Intl.NumberFormat(locale, { useGrouping: "always" });
@@ -31,8 +23,32 @@ export function formatDollars(value: number): string {
   return `$${cents.format(value)}`;
 }
 
-export function errorText(error: QuotaError): string {
-  return ERROR_TEXT[error];
+/** "$12.40", "¥110.00" or "1,500 points". */
+export function formatAmount({ value, unit }: Amount): string {
+  if (!/^[A-Z]{3}$/.test(unit)) return `${formatNumber(Math.round(value * 100) / 100)} ${unit}`;
+  const symbol = ({ USD: "$", EUR: "€", GBP: "£", CNY: "¥" } as Record<string, string>)[unit] ?? `${unit} `;
+  return `${value < 0 ? "-" : ""}${symbol}${cents.format(Math.abs(value))}`;
+}
+
+/** What went wrong, and how to fix it when the user can. */
+export function errorText({ name, error }: Pick<QuotaState, "name" | "error">): string {
+  const isClaude = name === "Claude";
+  switch (error) {
+    case "no_credentials":
+      return isClaude ? "Not signed in: claude auth login" : "Not signed in: use /connect";
+    case "expired":
+      return isClaude ? "Login expired: run claude once" : `${name} refused the login`;
+    case "rate_limited":
+      return "Rate limited, retrying later";
+    case "network":
+      return `Can't reach ${isClaude ? "Anthropic" : name}`;
+    case "format":
+      return `Unknown response from ${isClaude ? "Anthropic" : name}`;
+    case "no_server":
+      return "Add the plugin to opencode.jsonc";
+    case null:
+      return "";
+  }
 }
 
 /** Clamps a value to 0-100. */
@@ -96,7 +112,7 @@ export function renderPanel(state: QuotaState, nowMs: number): string {
   const width = Math.max(0, ...state.rows.map((row) => row.label.length));
   const lines = state.rows.map((row) => renderLine(row, width, nowMs));
   if (state.plan) lines.unshift(`Plan: ${state.plan}`);
-  if (state.error) lines.push(errorText(state.error));
+  if (state.error) lines.push(errorText(state));
   return lines.length > 0 ? lines.join("\n") : "Loading...";
 }
 
@@ -113,6 +129,7 @@ export function renderBoxedPanel(state: QuotaState, nowMs: number): string {
 }
 
 function renderLine(row: QuotaRow, labelWidth: number, nowMs: number): string {
+  if (row.percent === null) return `${row.label.padEnd(labelWidth)}  ${row.amount ? formatAmount(row.amount) : "--"}`;
   const percent = `${Math.round(row.percent)}%`.padStart(4);
   const reset = formatResetCountdown(row.resetsAt, nowMs);
   return `${row.label.padEnd(labelWidth)}  ${renderBar(row.percent, 12)} ${percent}  resets ${reset}`;

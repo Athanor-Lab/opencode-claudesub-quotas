@@ -61,7 +61,7 @@ describe("parseUsage", () => {
 });
 
 test("a failed first fetch shows the error, not 0%", () => {
-  const panel = renderPanel({ rows: [], plan: null, fetchedAtMs: null, error: "no_credentials" }, 0);
+  const panel = renderPanel({ name: "Claude", rows: [], plan: null, fetchedAtMs: null, error: "no_credentials" }, 0);
   expect(panel).toBe("Not signed in: claude auth login");
 });
 

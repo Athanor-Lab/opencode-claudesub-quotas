@@ -1,4 +1,5 @@
 import { clampPercent } from "./format.js";
+import { severityOf } from "./providers/helpers.js";
 import type { QuotaRow, Severity } from "./types.js";
 
 type Json = Record<string, unknown>;
@@ -81,11 +82,6 @@ function nameOf(value: unknown): string | null {
 function humanize(value: string): string {
   const words = value.replaceAll("_", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-function severityOf(percent: number): Severity {
-  if (percent >= 90) return "critical";
-  return percent >= 75 ? "warning" : "normal";
 }
 
 function isSeverity(value: unknown): value is Severity {

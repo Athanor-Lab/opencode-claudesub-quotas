@@ -1,6 +1,6 @@
 # opencode-claudesub-quotas
 
-Shows your Claude subscription limits, the session's token usage and what the agents are doing in the OpenCode sidebar. Requires OpenCode 2.5.1 or later and a Claude Code login.
+Shows what is left of your AI plan or credits, the session's token usage and what the agents are doing in the OpenCode sidebar. Requires OpenCode 2.5.1 or later.
 
 ```text
 ╭─ Session ─────────────────────────╮
@@ -35,7 +35,9 @@ Shows your Claude subscription limits, the session's token usage and what the ag
 
 ## What it does
 
-**Claude plan** shows your plan and each limit Anthropic reports for it, such as the weekly limit for all models, a weekly limit for a single model, or the 5-hour limit. The plan's name flows through Anthropic's colors while the terminal has focus. Limits that reset together share one line at the bottom.
+**The plan's card** follows the model of the session. With a Claude model it shows your Claude plan, with another provider that provider's limits or credits, and nothing for providers that don't tell them. See [Providers](#providers).
+
+For Claude it shows your plan and each limit Anthropic reports for it, such as the weekly limit for all models, a weekly limit for a single model, or the 5-hour limit. The plan's name flows through Anthropic's colors while the terminal has focus. Limits that reset together share one line at the bottom.
 
 The plan comes from the login Claude Code saved, which still uses the names from before October 30, 2026: Max 20x is shown as Ultra and Max 5x as Max. It is left out with `CLAUDE_CODE_OAUTH_TOKEN`.
 
@@ -51,9 +53,37 @@ The columns are model, input, output, cache write and cache read. Without a pric
 
 With the Claude Agent provider, OpenCode only learns about a file once Claude has finished writing it, so the card shows `working` until then. Replies that follow a tool call also tend to arrive in one piece. Providers that stream tool inputs show the file and its size while it is being written.
 
+## Providers
+
+The card uses the sign-in you already have in OpenCode. There is nothing else to set up.
+
+| Shows | Providers |
+| --- | --- |
+| Limits of a plan | Claude, ChatGPT, GitHub Copilot, SuperGrok, GLM Coding Plan (Z.ai and Zhipu), Kimi Code, MiniMax Token Plan, Mistral, Synthetic, Chutes, NanoGPT, Ollama Cloud, OpenCode Go, ClinePass, LLM Gateway DevPass, Neuralwatt |
+| Credits or points left | OpenRouter, Vercel AI Gateway, DeepSeek, Moonshot AI, SiliconFlow (China), Novita AI, Venice AI, Poe, and Chutes or NanoGPT without a plan |
+
+ChatGPT and SuperGrok need the sign-in with the subscription, not an API key.
+
+Left out on purpose:
+
+- **Perplexity, Alibaba, StepFun, Xiaomi, Windsurf, GitLab Duo**: they show the limits only on their website.
+- **Google Antigravity**: its terms forbid other tools from using its login.
+- **Google AI plan in other apps**: a trial that ends on 2027-01-09.
+- **Cursor, Kiro, Factory**: OpenCode can't sign in to them.
+
+### How the limits are read
+
+The server part asks OpenCode for the saved credential and sends it only to that provider, over HTTPS. The sidebar receives names, percentages and amounts, never the credential. The last known limits are kept in `~/.cache/opencode-claudesub-quotas`, without keys.
+
+Limits are fetched when you open a session, when you change provider and after each of your prompts. All the open windows share the same request.
+
+Only some of these services document their endpoint: Mistral, Poe, Chutes, NanoGPT, Ollama Cloud, LLM Gateway, Neuralwatt and the ones with credits. The others are what their own apps use, so they can change without notice.
+
+Claude was checked with a real plan. Every other provider was checked with a false key, which each one refused as expected, and with example answers taken from its documentation or from its own client. DeepSeek didn't answer at all during the check.
+
 ## Install
 
-Clone the repository, then add its path to `~/.config/opencode/cli.json`:
+Clone the repository, then add its path to `~/.config/opencode/opencode.jsonc`:
 
 ```json
 {
@@ -61,9 +91,11 @@ Clone the repository, then add its path to `~/.config/opencode/cli.json`:
 }
 ```
 
+It has to be in `opencode.jsonc`, not only in `cli.json`: the part that asks the providers runs in the server.
+
 There is no build step: OpenCode loads the TypeScript source.
 
-Both options are on by default:
+Both options are on by default. They go in `~/.config/opencode/cli.json`:
 
 ```json
 {
@@ -83,11 +115,13 @@ Both options are on by default:
 
 | Command | What it does |
 | --- | --- |
-| `/quota` | Shows the limits in a notification |
+| `/quota` | Shows the limits of the current provider in a notification |
 | `/quota-now` | Fetches the limits right away |
 | `/quota-refresh` | Sets when they refresh: after every reply, or every 30 seconds to 5 minutes |
 
 ## Standalone CLI
+
+Shows the Claude plan outside OpenCode.
 
 ```sh
 bun run src/cli.ts                     # plain text
@@ -96,14 +130,17 @@ bun run src/cli.ts --watch             # keeps refreshing
 bun run src/cli.ts --watch --interval 30000
 ```
 
-## How it works
+## How Claude's limits are read
+
+OpenCode doesn't have Claude's login, because Claude Code keeps it. So for Claude the plugin:
 
 - Reads the access token Claude Code saved: `CLAUDE_CODE_OAUTH_TOKEN`, then the macOS Keychain, then `.credentials.json` in `~/.claude` or `CLAUDE_CONFIG_DIR`. With `CLAUDE_CONFIG_DIR` set, the Keychain is skipped.
 - Never changes or refreshes the token. If it has expired, run `claude` once.
 - Calls `api.anthropic.com/api/oauth/usage` at startup and after every reply by default. That is one call per prompt: tool calls and subagents don't trigger it, also when they report back. This endpoint is undocumented and may change.
-- Caches the last result in `~/.cache/opencode-claudesub-quotas/usage-v3.json`, so several terminals share one request.
 
 ## Development
+
+To add a provider, describe its request and its answer in `src/providers/plans.ts` or `keys.ts`. The tests check that every provider sends the credential only in a header and survives answers of any shape.
 
 ```sh
 bun install
