@@ -4,6 +4,7 @@ import type { OpenCodeEvent, SessionInfo, SessionMessageInfo } from "@opencode/c
 import { RGBA } from "@opentui/core";
 import { testRender, type JSX } from "@opentui/solid";
 import { afterEach, expect, mock } from "bun:test";
+import { EventEmitter } from "node:events";
 import { createSignal } from "solid-js";
 import { createStore, produce } from "solid-js/store";
 import type { QuotaState } from "./types.js";
@@ -11,6 +12,9 @@ import type { QuotaState } from "./types.js";
 /** The room OpenCode leaves in its sidebar. The part that scrolls keeps a column for the scrollbar. */
 export const FOOTER_WIDTH = 38;
 export const CONTENT_WIDTH = 37;
+
+// Every screen leaves a listener on OpenTUI's console, and Node warns after ten.
+EventEmitter.defaultMaxListeners = 0;
 
 let current: unknown;
 mock.module("@opencode/plugin/tui", () => ({
