@@ -107,7 +107,10 @@ test("/quota-tokens holds in every window", async () => {
   await start(pretended);
   pretended.addSession({ id: "main", tokens: tokens(524_454) });
   const card = await draw(pretended, () => pretended.slots["sidebar.content"]!({ sessionID: "main" }));
-  const input = async () => (await card.rows())[1]!.split(/\s+/).at(-1);
+  const input = async () => {
+    await card.screen.renderOnce();
+    return /input +(\S+)/.exec(card.screen.captureCharFrame())?.[1];
+  };
   expect(await input()).toBe("524K");
 
   const choose = (value: unknown) => (pretended.context.ui.dialog.select = async () => value);

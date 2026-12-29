@@ -54,7 +54,7 @@ The columns are model, input, output, cache write and cache read. A model is loo
 
 Each reply is priced with the model that wrote it, also after you change model. With the Claude Agent provider, cache writes cost twice the input and not what the fourth column says: Claude Code keeps its cache for an hour, and the list has the price for five minutes. OpenCode doesn't tell the two apart.
 
-**Activity** appears while the session works. It shows the reasoning or reply being written with its speed, running tools, the last three files written and every subagent at work with its current step. The time and the tokens of a subagent are of its last round, from when it was woken up. The tokens arrive when a step ends, and are left out when the start of the round can't be read. Click a subagent to open its session, and press Esc to come back. A subagent leaves the card when it finishes, and its tokens stay in the session's total. Files, and subagents that failed or were interrupted, stay until your next prompt. Counts marked with `~` are estimated from the text length.
+**Activity** says `Idle` while nothing works. Otherwise it shows the reasoning or reply being written with its speed, running tools, the last three files written and every subagent at work with its current step. The time and the tokens of a subagent are of its last round, from when it was woken up. The tokens arrive when a step ends, and are left out when the start of the round can't be read. Click a subagent to open its session, and press Esc to come back. A subagent leaves the card when it finishes, and its tokens stay in the session's total. Files, and subagents that failed or were interrupted, stay until your next prompt. Counts marked with `~` are estimated from the text length.
 
 With the Claude Agent provider, OpenCode only learns about a file once Claude has finished writing it, so the card shows `working` until then. Replies that follow a tool call also tend to arrive in one piece. Providers that stream tool inputs show the file and its size while it is being written.
 
@@ -117,7 +117,7 @@ Both options are on by default. They go in `~/.config/opencode/cli.json`:
 }
 ```
 
-- `animate` moves the colors of the plan's name.
+- `animate` moves the colors of the plan's name and the spinner beside `Idle`, while the terminal has focus.
 - `rounded` rounds the ends of the bars. Turn it off if your font has no Powerline glyphs.
 
 ## Desktop app

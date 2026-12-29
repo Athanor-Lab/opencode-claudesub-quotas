@@ -11,7 +11,7 @@ import {
   type ActivityTracker,
   type ToolCall,
 } from "./activity.js";
-import { Card, labelColor, roomBeside, Row, WIDTH } from "./cards.js";
+import { Card, createClock, labelColor, roomBeside, Row, WIDTH } from "./cards.js";
 import { truncateEnd, truncateStart } from "./columns.js";
 import { descendants } from "./family.js";
 import { formatElapsed, formatTokens } from "./format.js";
@@ -198,32 +198,45 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   }
 
   return (
-    <Show when={lines().length > 0}>
-      <Card title="Activity">
-        <Index each={lines()}>
-          {(line) => {
-            const hovered = () => line().agentID !== undefined && line().agentID === hoveredID();
-            return (
-              <box
-                backgroundColor={hovered() ? context.theme.background.raised.max : "transparent"}
-                onMouseOver={() => setHoveredID(line().agentID)}
-                onMouseOut={() => setHoveredID(undefined)}
-                onMouseUp={() => open(line().agentID)}
-              >
-                <Row
-                  left={
-                    <text fg={hovered() ? context.theme.text.base : labelColor(context.theme)}>
-                      <span style={{ fg: color(line().tone) }}>{line().icon}</span>
-                      {` ${fit(line())}`}
-                    </text>
-                  }
-                  right={<text fg={color(line().rightTone)}>{line().right}</text>}
-                />
-              </box>
-            );
-          }}
-        </Index>
-      </Card>
-    </Show>
+    <Card title="Activity">
+      <Show when={!isWorking()}>
+        <IdleRow />
+      </Show>
+      <Index each={lines()}>
+        {(line) => {
+          const hovered = () => line().agentID !== undefined && line().agentID === hoveredID();
+          return (
+            <box
+              backgroundColor={hovered() ? context.theme.background.raised.max : "transparent"}
+              onMouseOver={() => setHoveredID(line().agentID)}
+              onMouseOut={() => setHoveredID(undefined)}
+              onMouseUp={() => open(line().agentID)}
+            >
+              <Row
+                left={
+                  <text fg={hovered() ? context.theme.text.base : labelColor(context.theme)}>
+                    <span style={{ fg: color(line().tone) }}>{line().icon}</span>
+                    {` ${fit(line())}`}
+                  </text>
+                }
+                right={<text fg={color(line().rightTone)}>{line().right}</text>}
+              />
+            </box>
+          );
+        }}
+      </Index>
+    </Card>
+  );
+}
+
+/** Nothing works. It has a clock of its own, so the other rows aren't drawn again. */
+function IdleRow() {
+  const context = usePlugin();
+  const time = createClock(FRAME_MS);
+  return (
+    <Row
+      left={<text fg={labelColor(context.theme)}>{"\u25cc Idle"}</text>}
+      right={<text fg={context.theme.text.feedback.info.base}>{spinner(time())}</text>}
+    />
   );
 }

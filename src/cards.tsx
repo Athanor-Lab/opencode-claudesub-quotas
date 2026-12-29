@@ -110,10 +110,30 @@ function mix(from: RGBA, to: RGBA, amount: number): RGBA {
   return RGBA.fromInts(channel(0), channel(1), channel(2));
 }
 
+/** The time for a decoration that moves. It stops while the terminal isn't in front, or without `animate`. */
+export function createClock(paceMs: number, isMoving = () => true): () => number {
+  const context = usePlugin();
+  const [time, setTime] = createSignal(Date.now());
+  const [focused, setFocused] = createSignal(true);
+  const onFocus = () => setFocused(true);
+  const onBlur = () => setFocused(false);
+  context.renderer.on("focus", onFocus);
+  context.renderer.on("blur", onBlur);
+  createEffect(() => {
+    if (!focused() || context.options["animate"] === false || !isMoving()) return;
+    const timer = setInterval(() => setTime(Date.now()), paceMs);
+    onCleanup(() => clearInterval(timer));
+  });
+  onCleanup(() => {
+    context.renderer.off("focus", onFocus);
+    context.renderer.off("blur", onBlur);
+  });
+  return time;
+}
+
 /** The plan's name in Anthropic's colors, or the theme's for other providers. They flow while the terminal has focus. */
 function PlanName(props: { plan: string; isClaude: boolean }) {
   const context = usePlugin();
-  const [time, setTime] = createSignal(Date.now());
   const style = createMemo(() => {
     if (props.isClaude) return planStyle(props.plan, context.themeMode);
     const rgb = (color: RGBA) => color.toInts().slice(0, 3) as unknown as RGB;
@@ -121,20 +141,7 @@ function PlanName(props: { plan: string; isClaude: boolean }) {
     return { symbol: "\u25c6", palette: [accent, accent, rgb(context.theme.text.base)] };
   });
 
-  const [focused, setFocused] = createSignal(true);
-  const onFocus = () => setFocused(true);
-  const onBlur = () => setFocused(false);
-  context.renderer.on("focus", onFocus);
-  context.renderer.on("blur", onBlur);
-  createEffect(() => {
-    if (!focused() || context.options["animate"] === false || style().palette.length < 2) return;
-    const timer = setInterval(() => setTime(Date.now()), PLASMA_FRAME_MS);
-    onCleanup(() => clearInterval(timer));
-  });
-  onCleanup(() => {
-    context.renderer.off("focus", onFocus);
-    context.renderer.off("blur", onBlur);
-  });
+  const time = createClock(PLASMA_FRAME_MS, () => style().palette.length > 1);
 
   return (
     <text>

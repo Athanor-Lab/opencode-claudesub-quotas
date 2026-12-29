@@ -27,10 +27,47 @@ async function show(context: PretendedContext, events: Array<[type: string, data
   };
 }
 
-test("is not there while nothing happened", async () => {
+const IDLE = /^\u25cc Idle +[\u2800-\u28ff]$/;
+
+test("says that it is idle while nothing works, above what is left of the last prompt", async () => {
+  const context = createContext();
+  context.addSession({ id: "main", messages: [user(0)] });
+  const { rows, emit } = await show(context);
+  expect(await rows()).toEqual([expect.stringMatching(IDLE)]);
+
+  context.setStore("active", "main", true);
+  expect((await rows())[0]).toStartWith("\u25cc working");
+  expect(await rows()).toHaveLength(1);
+  emit("session.tool.input.started", { id: "a", name: "write" });
+  emit("session.tool.called", { id: "a", input: { path: "/project/a.txt", content: "" } });
+  emit("session.tool.success", { id: "a" });
+  context.setStore("active", "main", false);
+  expect(await rows()).toEqual([expect.stringMatching(IDLE), expect.stringMatching(/^\u2713 a\.txt/)]);
+  // The session waits, but its subagent works.
+  context.addSession({ id: "child", parentID: "main", running: true });
+  expect((await rows()).join("\n")).not.toContain("Idle");
+});
+
+test("the idle spinner moves only while someone can see it", async () => {
+  const timers = watchTimers(125);
   const context = createContext();
   context.addSession({ id: "main" });
-  expect(await (await show(context)).rows()).toEqual([]);
+  const { rows, screen } = await show(context);
+  const [before] = await rows();
+  await Bun.sleep(300);
+  expect(await rows()).not.toEqual([before!]);
+  context.listeners.blur.forEach((run) => run());
+  expect(timers()).toBe(0);
+  context.listeners.focus.forEach((run) => run());
+  expect(timers()).toBe(1);
+  await screen.dispose();
+  expect(timers()).toBe(0);
+
+  const still = createContext({ animate: false });
+  still.addSession({ id: "main" });
+  const { rows: stillRows } = await show(still);
+  expect(await stillRows()).toEqual([expect.stringMatching(IDLE)]);
+  expect(timers()).toBe(0);
 });
 
 test("shows the reply, the tools and the files", async () => {
@@ -66,10 +103,10 @@ test("shows a subagent, which opens on click", async () => {
     messages: [user(990), step(1_005, 12)],
   });
   const { rows, screen } = await show(context);
-  const texts = await rows();
+  const [, ...texts] = await rows();
   expect(texts[0]).toMatch(/^\u2699 Review the change +\u2717 4s$/);
   expect(texts[1]).toMatch(/^  general \u00b7 failed +12 tok$/);
-  await screen.mockMouse.click(6, 1);
+  await screen.mockMouse.click(6, 2);
   expect(context.opened).toEqual([{ type: "session", sessionID: "child" }]);
 });
 
@@ -106,7 +143,8 @@ test.each(["\u65e5\u672c\u8a9e\u306e\u8a71".repeat(8), "\u{1f469}\u200d\u{1f4bb}
 
 test("has a timer only while something works, and draws once more at the end", async () => {
   const timers = watchTimers(125);
-  const context = createContext();
+  // Still, so the idle spinner has no timer of its own.
+  const context = createContext({ animate: false });
   context.addSession({ id: "main", messages: [user(0)] });
   const { rows, emit } = await show(context);
   expect(timers()).toBe(0);
@@ -122,7 +160,7 @@ test("has a timer only while something works, and draws once more at the end", a
   emit("session.tool.success", { id: "a" });
   await Bun.sleep(300);
   expect(timers()).toBe(0);
-  expect((await rows())[0]).toStartWith("\u2713 last.txt");
+  expect((await rows())[1]).toStartWith("\u2713 last.txt");
 });
 
 describe("a subagent's last round", () => {
@@ -150,7 +188,7 @@ describe("a subagent's last round", () => {
 
   test("time and tokens are of the same round, once finished", async () => {
     const { rows } = await show(wokenTwice(100_000, [...BEFORE, ...round(100_000)]));
-    const texts = await rows();
+    const [, ...texts] = await rows();
     expect(texts[0]).toEndWith("\u2717 4s");
     expect(texts[1]).toMatch(/^  general \u00b7 failed +345 tok$/);
   });
@@ -179,9 +217,9 @@ describe("a subagent's last round", () => {
     const context = wokenTwice(100_000, messages.slice(-1));
     context.stored["child"] = [...BEFORE, ...messages] as never;
     const { rows } = await show(context);
-    expect((await rows())[1]!.trimEnd()).toBe("  general \u00b7 failed");
+    expect((await rows())[2]!.trimEnd()).toBe("  general \u00b7 failed");
     await Bun.sleep(30);
-    expect((await rows())[1]).toMatch(/ 345 tok$/);
+    expect((await rows())[2]).toMatch(/ 345 tok$/);
     // Only as far back as the round's start.
     expect(context.reads).toEqual(["sync child", "list child", "list child", "list child"]);
   });
@@ -190,7 +228,7 @@ describe("a subagent's last round", () => {
     const context = wokenTwice(100_000, [step(102_000, 45)]);
     const { rows } = await show(context);
     await Bun.sleep(30);
-    expect((await rows())[1]!.trimEnd()).toBe("  general \u00b7 failed");
+    expect((await rows())[2]!.trimEnd()).toBe("  general \u00b7 failed");
     expect(context.reads).toEqual(["sync child", "list child"]);
   });
 });

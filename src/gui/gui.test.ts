@@ -390,6 +390,17 @@ describe("the column", () => {
 });
 
 describe("activity", () => {
+  test("says that it is idle while nothing works", async () => {
+    const app = await start();
+    expect(card(app.draw(), "Activity")).toEqual(["Activity", "Idle", ""]);
+    const loaders = () => all(app.draw()).filter((item) => item.type === "loader").length;
+    expect(loaders()).toBe(1);
+    await app.emit("session.execution.started", { sessionID: "child" });
+    expect(card(app.draw(), "Activity")).not.toContain("Idle");
+    await app.emit("session.execution.succeeded", { sessionID: "child" });
+    expect(card(app.draw(), "Activity")).toContain("Idle");
+  });
+
   test("shows what runs, the files written and the subagents, which open on click", async () => {
     const app = await start();
     const data = { sessionID: "root", id: "call_1" };

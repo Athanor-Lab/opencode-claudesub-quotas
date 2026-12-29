@@ -41,7 +41,7 @@ export interface SessionCard {
 export type Tone = "running" | "success" | "danger" | "muted";
 
 export interface Line {
-  kind: "tool" | "reply" | "reasoning" | "working" | "file" | "more" | "agent";
+  kind: "tool" | "reply" | "reasoning" | "working" | "idle" | "file" | "more" | "agent";
   tone: Tone;
   text: string;
   right: string;
@@ -109,7 +109,8 @@ export function sessionCard(store: Store, modelName: ModelName): SessionCard | n
 export function activityLines(store: Store, now: number): Line[] {
   const root = store.routed();
   if (!root || !store.session(root)) return [];
-  return [...sessionLines(store, root, now), ...agentLines(store, root, now)];
+  const idle: Line[] = store.busy() ? [] : [{ kind: "idle", tone: "running", text: "Idle", right: "" }];
+  return [...idle, ...sessionLines(store, root, now), ...agentLines(store, root, now)];
 }
 
 function sessionLines(store: Store, root: string, now: number): Line[] {

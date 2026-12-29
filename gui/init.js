@@ -399,7 +399,8 @@ function activityLines(store, now) {
   const root = store.routed();
   if (!root || !store.session(root))
     return [];
-  return [...sessionLines(store, root, now), ...agentLines(store, root, now)];
+  const idle = store.busy() ? [] : [{ kind: "idle", tone: "running", text: "Idle", right: "" }];
+  return [...idle, ...sessionLines(store, root, now), ...agentLines(store, root, now)];
 }
 function sessionLines(store, root, now) {
   const activity = store.tracker.get(root);
