@@ -10,16 +10,16 @@ Shows what is left of your AI plan or credits, the session's token usage and wha
 │ ◆ cache write                611K │
 │ Σ total                      719K │
 │ ◇ cache read                18.8M │
-│ $ list price              ≈ $10.73 │
+│ $ list price             ≈ $10.73 │
 │ ▁▁▁▁▃▁▃▃▂▂▁▃▁▁▁▁▁▁▁▁▃▁█▅▂▁▁▃▁▁▁▃▄ │
 │ output per reply          max 42K │
 ╰───────────────────────────────────╯
 ╭─ Activity ────────────────────────╮
-│ ¶ reply                      ⠏ 4s │
+│ ¶ reply                      ⠸ 4s │
 │   ▂▂▄▅▇▆▅██▇▆▅▇▅▆▇▆▅     ~394 tok │
 │ ✓ notes/a.txt              ~6 tok │
-│ ⚙ Sleep then write file      ⠏ 8s │
-│   general · shell sleep 20 8K tok │
+│ ⚙ Sleep then write file      ⠸ 8s │
+│   general · shell slee…  7.7K tok │
 ╰───────────────────────────────────╯
 ╭─ Claude plan ─────────────────────╮
 │ Plan                      ✦ Ultra │
