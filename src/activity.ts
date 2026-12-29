@@ -35,6 +35,9 @@ export interface SessionActivity {
   files: FileWrite[];
   /** When the model last did something visible. */
   lastEventMs: number;
+  /** When the last round started and ended, by the server's clock. Null when it wasn't seen. */
+  startedMs: number | null;
+  endedMs: number | null;
   samples: Array<{ slot: number; chars: number }>;
 }
 
@@ -138,6 +141,7 @@ export function createActivityTracker() {
         const activity = activityOf(event.data.sessionID, nowMs);
         activity.stream = null;
         activity.tools = [];
+        activity[event.type === "session.execution.started" ? "startedMs" : "endedMs"] = event.created ?? nowMs;
       }
     }
   }
@@ -155,7 +159,7 @@ export function createActivityTracker() {
 export type ActivityTracker = ReturnType<typeof createActivityTracker>;
 
 function empty(nowMs: number): SessionActivity {
-  return { stream: null, tools: [], files: [], lastEventMs: nowMs, samples: [] };
+  return { stream: null, tools: [], files: [], lastEventMs: nowMs, startedMs: null, endedMs: null, samples: [] };
 }
 
 function sample(activity: SessionActivity, chars: number, nowMs: number): void {

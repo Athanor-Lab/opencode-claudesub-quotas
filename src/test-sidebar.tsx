@@ -70,6 +70,10 @@ export function createContext(options: Record<string, unknown> = {}) {
     asked: [] as Array<{ id: string; maxAgeMs: number | null }>,
   };
 
+  /** Messages of a session as the server has them, when OpenCode didn't load them all. */
+  const stored: Record<string, SessionMessageInfo[]> = {};
+  const reads: string[] = [];
+
   const root = (id: string): string => {
     const parentID = store.info[id]?.parentID;
     return parentID ? root(parentID) : id;
@@ -94,7 +98,14 @@ export function createContext(options: Record<string, unknown> = {}) {
         status: (id: string) => (store.active[id] ? "running" : "idle"),
         // Everyone under the same root, whichever of them is asked for.
         family: (id: string) => Object.keys(store.info).filter((other) => root(other) === root(id)),
-        message: { list: (id: string) => store.messages[id] ?? [] },
+        message: {
+          list: (id: string) => store.messages[id] ?? [],
+          sync: async (id: string) => {
+            reads.push(`sync ${id}`);
+            await Bun.sleep(1);
+            if (stored[id]) setStore("messages", id, stored[id].slice(-2));
+          },
+        },
       },
       location: { model: { list: () => store.models }, provider: { list: () => [] } },
     },
@@ -109,6 +120,16 @@ export function createContext(options: Record<string, unknown> = {}) {
         (slots[(append ?? prepend)!] = render),
     },
     client: {
+      message: {
+        list: async (input: { sessionID: string; cursor?: string }) => {
+          reads.push(`list ${input.sessionID}`);
+          await Bun.sleep(1);
+          // Two at a time, newest first.
+          const from = Number(input.cursor ?? 0);
+          const all = (stored[input.sessionID] ?? []).toReversed();
+          return { data: all.slice(from, from + 2), cursor: { next: from + 2 < all.length ? String(from + 2) : null } };
+        },
+      },
       rpc: () => ({
         limits: async (input: { id: string; maxAgeMs: number | null }) => {
           server.asked.push(input);
@@ -150,6 +171,8 @@ export function createContext(options: Record<string, unknown> = {}) {
     context,
     store,
     setStore,
+    stored,
+    reads,
     listeners,
     opened,
     toasts,
@@ -178,8 +201,11 @@ export async function draw({ context }: PretendedContext, card: () => JSX.Elemen
       {card()}
     </box>
   );
-  const screen = await testRender(node, { width: width + 4, height: 60 });
-  cleanups.push(screen.dispose);
+  const screen = await testRender(node, { width: width + 4, height: 60, consoleMode: "disabled" });
+  cleanups.push(async () => {
+    await screen.dispose();
+    screen.renderer.destroy();
+  });
   await screen.renderOnce();
 
   return {

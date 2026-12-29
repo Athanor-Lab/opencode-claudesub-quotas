@@ -1,11 +1,19 @@
 /** @jsxImportSource @opentui/solid */
 import type { OpenCodeEvent } from "@opencode/client";
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { createContext, draw, tokens, type PretendedContext } from "./test-sidebar.js";
 import { ActivityCard } from "./activity-card.js";
 import { createActivityTracker } from "./activity.js";
 
-const user = (created: number) => ({ type: "user", time: { created } });
+const user = (created: number) => ({ id: `user-${created}`, type: "user", time: { created } });
+
+const step = (created: number, output: number) => ({
+  id: `step-${created}`,
+  type: "assistant",
+  time: { created, completed: created + 1 },
+  content: [],
+  tokens: tokens(0, output),
+});
 
 /** A card with what its sessions did. */
 async function show(context: PretendedContext, events: Array<[type: string, data: object]> = [], sessionID = "main") {
@@ -50,13 +58,72 @@ test("shows a subagent, which opens on click", async () => {
     parentID: "main",
     title: "Review the change",
     agent: "general",
-    tokens: tokens(10),
     time,
+    messages: [user(990), step(1_005, 12)],
   });
   const { rows, screen } = await show(context);
   const texts = await rows();
   expect(texts[0]).toMatch(/^\u2699 Review the change +\u2713 4s$/);
-  expect(texts[1]).toMatch(/^  general \u00b7 done +\d+ tok$/);
+  expect(texts[1]).toMatch(/^  general \u00b7 done +12 tok$/);
   await screen.mockMouse.click(6, 1);
   expect(context.opened).toEqual([{ type: "session", sessionID: "child" }]);
+});
+
+describe("a subagent's last round", () => {
+  /** Woken up twice: it worked for a minute, then again from `busy`. */
+  function wokenTwice(busy: number, messages: object[], info: object = {}) {
+    const context = createContext();
+    context.addSession({ id: "main", messages: [user(0)] });
+    const time = { created: 1_000, updated: busy + 4_000, busy, idle: busy + 4_000 };
+    const total = tokens(0, 1_827_048);
+    context.addSession({ id: "child", parentID: "main", agent: "general", tokens: total, time, messages, ...info });
+    return context;
+  }
+  const round = (busy: number) => [user(busy - 5), step(busy + 5, 300), step(busy + 2_000, 45)];
+  const BEFORE = [user(995), step(1_005, 1_000_000), { type: "idle", time: { created: 60_000 } }];
+
+  test("time and tokens are of the same round, once finished", async () => {
+    const { rows } = await show(wokenTwice(100_000, [...BEFORE, ...round(100_000)]));
+    const texts = await rows();
+    expect(texts[0]).toEndWith("\u2713 4s");
+    expect(texts[1]).toMatch(/^  general \u00b7 done +345 tok$/);
+  });
+
+  test("and while it works", async () => {
+    const busy = Date.now() - 7_500;
+    const { rows } = await show(wokenTwice(busy, [...BEFORE, ...round(busy)], { running: true }));
+    const texts = await rows();
+    expect(texts[0]).toEndWith(" 7s");
+    expect(texts[1]).toMatch(/ 345 tok$/);
+  });
+
+  test("a round that just started counts from its own start, before the session is read again", async () => {
+    const context = wokenTwice(1_000, BEFORE, { running: true });
+    const { rows, emit } = await show(context);
+    emit("session.execution.started", { sessionID: "child" });
+    await Bun.sleep(150);
+    const texts = await rows();
+    expect(texts[0]).toEndWith(" 0s");
+    expect(texts[1]).toMatch(/ 0 tok$/);
+  });
+
+  test("asks for the messages it missed, and shows no number until it has them", async () => {
+    const messages = [user(99_995), step(100_005, 300), step(101_000, 7), step(102_000, 30), step(103_000, 8)];
+    const context = wokenTwice(100_000, messages.slice(-1));
+    context.stored["child"] = [...BEFORE, ...messages] as never;
+    const { rows } = await show(context);
+    expect((await rows())[1]!.trimEnd()).toBe("  general \u00b7 done");
+    await Bun.sleep(30);
+    expect((await rows())[1]).toMatch(/ 345 tok$/);
+    // Only as far back as the round's start.
+    expect(context.reads).toEqual(["sync child", "list child", "list child", "list child"]);
+  });
+
+  test("never shows part of a round when the rest can't be read", async () => {
+    const context = wokenTwice(100_000, [step(102_000, 45)]);
+    const { rows } = await show(context);
+    await Bun.sleep(30);
+    expect((await rows())[1]!.trimEnd()).toBe("  general \u00b7 done");
+    expect(context.reads).toEqual(["sync child", "list child"]);
+  });
 });

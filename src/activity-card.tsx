@@ -6,6 +6,7 @@ import { Card, labelColor, Row, SCROLL_WIDTH } from "./cards.js";
 import { descendants } from "./family.js";
 import { formatElapsed, formatNumber, truncateEnd, truncateStart } from "./format.js";
 import { sparkline, spinner } from "./graphics.js";
+import { createRoundReader, lastRound } from "./round.js";
 import { newTokens, sumTokens } from "./session.js";
 
 const FRAME_MS = 125;
@@ -37,6 +38,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   const lastPromptMs = createMemo(
     () => sessions.message.list(props.sessionID).findLast((message) => message.type === "user")?.time.created ?? Infinity,
   );
+  const tokensOf = createRoundReader(sessions.message, context.client.message);
   const isRunning = (id: string) => sessions.status(id) === "running";
   const agents = createMemo(() => {
     now();
@@ -106,10 +108,11 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
       const session = sessions.get(id);
       if (!session) return [];
       const running = isRunning(id);
-      const { busy, idle, created, updated } = session.time;
-      const elapsed = formatElapsed((running ? time : (idle ?? updated)) - (busy ?? created));
+      const round = lastRound(session.time, props.tracker.get(id), running ? time : null);
+      const elapsed = formatElapsed(round.endMs - round.startMs);
       const failed = session.outcome === "failed" || session.outcome === "interrupted";
-      const tokens = newTokens(sumTokens([{ modelName: "", tokens: session.tokens, cost: 0 }]));
+      const used = tokensOf(id, round);
+      const tokens = used && newTokens(sumTokens(used.map((tokens) => ({ modelName: "", tokens, cost: 0 }))));
       return [
         {
           agentID: id,
@@ -124,7 +127,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
           icon: " ",
           tone: "label",
           text: [session.agent, running ? currentStep(id) : failed ? session.outcome : "done"].filter(Boolean).join(" \u00b7 "),
-          right: `${formatNumber(tokens)} tok`,
+          right: tokens === null ? "" : `${formatNumber(tokens)} tok`,
           rightTone: "label",
         },
       ];
