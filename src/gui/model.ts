@@ -109,7 +109,7 @@ export function sessionCard(store: Store, modelName: ModelName): SessionCard | n
 export function activityLines(store: Store, now: number): Line[] {
   const root = store.routed();
   if (!root || !store.session(root)) return [];
-  const idle: Line[] = store.busy() ? [] : [{ kind: "idle", tone: "running", text: "Idle", right: "" }];
+  const idle: Line[] = store.busy() ? [] : [{ kind: "idle", tone: "muted", text: "Idle", right: "" }];
   return [...idle, ...sessionLines(store, root, now), ...agentLines(store, root, now)];
 }
 

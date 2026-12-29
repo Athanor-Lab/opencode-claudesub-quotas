@@ -11,7 +11,7 @@ import {
   type ActivityTracker,
   type ToolCall,
 } from "./activity.js";
-import { Card, createClock, labelColor, roomBeside, Row, WIDTH } from "./cards.js";
+import { Card, FlowingText, labelColor, rgb, roomBeside, Row, WIDTH } from "./cards.js";
 import { truncateEnd, truncateStart } from "./columns.js";
 import { descendants } from "./family.js";
 import { formatElapsed, formatTokens } from "./format.js";
@@ -229,14 +229,9 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   );
 }
 
-/** Nothing works. It has a clock of its own, so the other rows aren't drawn again. */
+/** Nothing works, so nothing spins: only the word's colors flow, like the plan's name. */
 function IdleRow() {
   const context = usePlugin();
-  const time = createClock(FRAME_MS);
-  return (
-    <Row
-      left={<text fg={labelColor(context.theme)}>{"\u25cc Idle"}</text>}
-      right={<text fg={context.theme.text.feedback.info.base}>{spinner(time())}</text>}
-    />
-  );
+  const label = () => rgb(labelColor(context.theme));
+  return <FlowingText text={"\u25cc Idle"} palette={[label(), label(), rgb(context.theme.text.base)]} />;
 }

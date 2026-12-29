@@ -399,7 +399,7 @@ function activityLines(store, now) {
   const root = store.routed();
   if (!root || !store.session(root))
     return [];
-  const idle = store.busy() ? [] : [{ kind: "idle", tone: "running", text: "Idle", right: "" }];
+  const idle = store.busy() ? [] : [{ kind: "idle", tone: "muted", text: "Idle", right: "" }];
   return [...idle, ...sessionLines(store, root, now), ...agentLines(store, root, now)];
 }
 function sessionLines(store, root, now) {

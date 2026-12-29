@@ -27,7 +27,7 @@ async function show(context: PretendedContext, events: Array<[type: string, data
   };
 }
 
-const IDLE = /^\u25cc Idle +[\u2800-\u28ff]$/;
+const IDLE = /^\u25cc Idle +$/;
 
 test("says that it is idle while nothing works, above what is left of the last prompt", async () => {
   const context = createContext();
@@ -48,14 +48,18 @@ test("says that it is idle while nothing works, above what is left of the last p
   expect((await rows()).join("\n")).not.toContain("Idle");
 });
 
-test("the idle spinner moves only while someone can see it", async () => {
-  const timers = watchTimers(125);
+test("the colors of Idle flow only while someone can see them", async () => {
+  const timers = watchTimers(100);
   const context = createContext();
   context.addSession({ id: "main" });
-  const { rows, screen } = await show(context);
-  const [before] = await rows();
-  await Bun.sleep(300);
-  expect(await rows()).not.toEqual([before!]);
+  const { screen } = await show(context);
+  const colors = async () => {
+    await screen.renderOnce();
+    return screen.captureSpans().lines[1]!.spans.map((span) => span.fg.toInts().join());
+  };
+  const before = await colors();
+  await Bun.sleep(400);
+  expect(await colors()).not.toEqual(before);
   context.listeners.blur.forEach((run) => run());
   expect(timers()).toBe(0);
   context.listeners.focus.forEach((run) => run());
@@ -65,8 +69,7 @@ test("the idle spinner moves only while someone can see it", async () => {
 
   const still = createContext({ animate: false });
   still.addSession({ id: "main" });
-  const { rows: stillRows } = await show(still);
-  expect(await stillRows()).toEqual([expect.stringMatching(IDLE)]);
+  expect(await (await show(still)).rows()).toEqual([expect.stringMatching(IDLE)]);
   expect(timers()).toBe(0);
 });
 
@@ -143,8 +146,7 @@ test.each(["\u65e5\u672c\u8a9e\u306e\u8a71".repeat(8), "\u{1f469}\u200d\u{1f4bb}
 
 test("has a timer only while something works, and draws once more at the end", async () => {
   const timers = watchTimers(125);
-  // Still, so the idle spinner has no timer of its own.
-  const context = createContext({ animate: false });
+  const context = createContext();
   context.addSession({ id: "main", messages: [user(0)] });
   const { rows, emit } = await show(context);
   expect(timers()).toBe(0);

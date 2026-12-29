@@ -117,7 +117,7 @@ Both options are on by default. They go in `~/.config/opencode/cli.json`:
 }
 ```
 
-- `animate` moves the colors of the plan's name and the spinner beside `Idle`, while the terminal has focus.
+- `animate` moves the colors of the plan's name and of `Idle`, while the terminal has focus.
 - `rounded` rounds the ends of the bars. Turn it off if your font has no Powerline glyphs.
 
 ## Desktop app
