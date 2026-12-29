@@ -1,6 +1,6 @@
 # opencode-claudesub-quotas
 
-Shows what is left of your AI plan or credits, the session's token usage and what the agents are doing in the OpenCode sidebar. Requires OpenCode 2.5.1 or later.
+Shows what is left of your AI plan or credits, the session's token usage and what the agents are doing in the OpenCode sidebar. Requires OpenCode 2.5.1 or later. For OpenCode V1, use the [`v1` branch](https://github.com/Athanor-Lab/opencode-claudesub-quotas/tree/v1).
 
 ```text
 ╭─ Session ─────────────────────────╮
@@ -62,6 +62,8 @@ The card uses the sign-in you already have in OpenCode. There is nothing else to
 | Limits of a plan | Claude, ChatGPT, GitHub Copilot, SuperGrok, GLM Coding Plan (Z.ai and Zhipu), Kimi Code, MiniMax Token Plan, Mistral, Synthetic, Chutes, NanoGPT, Ollama Cloud, OpenCode Go, ClinePass, LLM Gateway DevPass, Neuralwatt |
 | Credits or points left | OpenRouter, Vercel AI Gateway, DeepSeek, Moonshot AI, SiliconFlow (China), Novita AI, Venice AI, Poe, Cloudflare AI Gateway, Hugging Face, StepFun, Helicone, Eden AI, AI/ML API, Kilo Gateway, Ofox, ai&, abliteration.ai, AbliteratedLLM, Hopper, Kenari, Kunavo, Pareto Inference, PrimaLabs, and Chutes or NanoGPT without a plan |
 
+**Only Claude was checked with a real account.** The others are untested: they refused a false key as expected and read the example answers in the tests, but nobody has seen their real numbers yet. If one is wrong or missing, [open an issue](https://github.com/Athanor-Lab/opencode-claudesub-quotas/issues) with the provider's name and what it shows, without your key.
+
 ChatGPT and SuperGrok need the sign-in with the subscription, not an API key.
 
 Left out on purpose:
@@ -81,7 +83,7 @@ Limits are fetched when you open a session, when you change provider and after e
 
 Only some of these services document their endpoint: Mistral, Poe, Chutes, NanoGPT, Ollama Cloud, LLM Gateway, Neuralwatt and most of the ones with credits. The others are what their own apps use, so they can change without notice.
 
-Claude was checked with a real plan. Every other provider was checked with a false key, which each one refused as expected, and with example answers taken from its documentation or from its own client. DeepSeek didn't answer at all during the check.
+The example answers in the tests come from each provider's documentation or from its own client. DeepSeek didn't answer at all when it was checked with a false key.
 
 ## Install
 
@@ -149,3 +151,7 @@ bun install
 bun test
 bun run typecheck
 ```
+
+## License
+
+Copyright 2026 Alcahest. The source is public, but it isn't open source: under the [PolyForm Strict License 1.0.0](LICENSE.md) you can read it and use it for noncommercial purposes, and you can't change it or distribute it. For anything else, ask first.
