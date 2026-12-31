@@ -8,6 +8,7 @@ Limits, tokens and live agent activity, always beside your session.
 [![OpenCode V2](https://img.shields.io/badge/OpenCode-V2-0D9373)](https://opencode.ai)
 [![Terminal and desktop](https://img.shields.io/badge/works_in-terminal_%2B_desktop-3b5bfd)](#install)
 [![40 providers](https://img.shields.io/badge/providers-40-f5a742)](#works-with-the-provider-you-use)
+[![npm](https://img.shields.io/npm/v/opencode-gauges?color=cb3837)](https://www.npmjs.com/package/opencode-gauges)
 [![MIT license](https://img.shields.io/badge/license-MIT-7fd88f)](https://github.com/Athanor-Lab/opencode-gauges/blob/master/LICENSE)
 
 <img src="https://raw.githubusercontent.com/Athanor-Lab/opencode-gauges/master/assets/desktop.png" alt="OpenCode Desktop with the Session, Activity and Claude plan cards at the right of the conversation" width="900">
@@ -27,7 +28,7 @@ The same three cards live in the terminal's sidebar:
 ## Install
 
 ```sh
-opencode plugin add github:Athanor-Lab/opencode-gauges
+opencode plugin add opencode-gauges
 ```
 
 That's all. It uses the sign-in you already have in OpenCode, with nothing else to set up. In the desktop app, choose **Enable** when it asks.
@@ -76,7 +77,7 @@ Both are on by default. They go in `~/.config/opencode/cli.json`:
 {
   "plugins": [
     {
-      "package": "github:Athanor-Lab/opencode-gauges",
+      "package": "opencode-gauges",
       "options": { "animate": false, "rounded": false }
     }
   ]

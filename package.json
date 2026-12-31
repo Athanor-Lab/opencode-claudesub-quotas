@@ -29,7 +29,7 @@
   "bugs": "https://github.com/Athanor-Lab/opencode-gauges/issues",
   "type": "module",
   "bin": {
-    "quota-panel": "./src/cli.ts"
+    "quota-panel": "src/cli.ts"
   },
   "exports": {
     ".": "./index.ts",
