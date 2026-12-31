@@ -65,7 +65,7 @@ module.exports = plugin.defineWindow((ctx) => {
     void store.open(sessionOnScreen()?.id, route.server ?? undefined);
   }
 
-  for (const prefix of ["session.", SETTINGS_EVENT])
+  for (const prefix of ["session.", "form.", "permission.", SETTINGS_EVENT])
     server.OnEvent(prefix).Connect((event) => {
       store.handle(event.type, event.data);
       const { sessionID } = event.data as { sessionID?: string };

@@ -48,6 +48,34 @@ test("says that it is idle while nothing works, above what is left of the last p
   expect((await rows()).join("\n")).not.toContain("Idle");
 });
 
+test("says that a session waits for the user, and stands still", async () => {
+  for (const kind of ["forms", "permissions"] as const) {
+    const context = createContext();
+    context.addSession({ id: "main", running: true, messages: [user(0)] });
+    context.addSession({ id: "child", parentID: "main", title: "Read the files", agent: "general", running: true });
+    const timers = watchTimers(125);
+    const { rows } = await show(context, [["session.tool.input.started", { id: "a", name: "question" }]]);
+    expect((await rows())[0]).toStartWith("\u25b8 question");
+    expect(timers()).toBe(1);
+
+    context.setStore(kind, "main", [{ id: "q" }]);
+    expect((await rows())[0]!.trimEnd()).toBe("? waiting for you");
+    // Its subagent still works.
+    expect(timers()).toBe(1);
+    context.setStore(kind, "child", [{ id: "r" }]);
+    await Bun.sleep(150);
+    expect((await rows()).map((row) => row.trimEnd())).toEqual([
+      "? waiting for you",
+      expect.stringMatching(/^\u2699 Read the files +\?$/),
+      "  general \u00b7 waiting for you",
+    ]);
+    expect(timers()).toBe(0);
+    context.setStore(kind, { main: [], child: [] });
+    expect((await rows())[0]).toStartWith("\u25b8 question");
+    expect(timers()).toBe(1);
+  }
+});
+
 test("has no timer of any pace while it is idle, and one color", async () => {
   const context = createContext();
   context.addSession({ id: "main" });

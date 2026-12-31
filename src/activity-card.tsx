@@ -21,6 +21,7 @@ import { createRoundReader } from "./round-reader.js";
 import { newTokens, sumTokens } from "./session.js";
 
 const MAX_TOOLS = 3;
+const ASKING = "waiting for you";
 
 type Tone = "info" | "warning" | "success" | "error" | "label";
 
@@ -50,10 +51,15 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   );
   const tokensOf = createRoundReader(sessions.message, context.client.message);
   const isRunning = (id: string) => sessions.status(id) === "running";
+  /** For OpenCode a session still runs while a question or a permission waits for the user. */
+  const isAsking = (id: string) =>
+    isRunning(id) && Boolean(sessions.form.list(id)?.length || sessions.permission.list(id)?.length);
+  const isAtWork = (id: string) => isRunning(id) && !isAsking(id);
   const agents = createMemo(() => descendants(sessions, props.sessionID));
+  const isIdle = createMemo(() => ![props.sessionID, ...agents()].some(isRunning));
 
   // Redraws only while something works, plus once more to show how it ended.
-  const isWorking = createMemo(() => [props.sessionID, ...agents()].some(isRunning));
+  const isWorking = createMemo(() => [props.sessionID, ...agents()].some(isAtWork));
   let timer: Timer | undefined;
   createEffect(() => {
     if (!isWorking()) return;
@@ -74,7 +80,9 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
     const activity = props.tracker.get(props.sessionID);
     const result: Line[] = [];
 
-    if (isRunning(props.sessionID)) {
+    if (isAsking(props.sessionID)) {
+      result.push({ icon: "?", tone: "warning", text: ASKING, right: "", rightTone: "label" });
+    } else if (isRunning(props.sessionID)) {
       const tools = activity?.tools.filter((tool) => tool.name !== "subagent") ?? [];
       const speed = activity ? sparkline(speedOf(activity, SPEED_SAMPLES, time), SPEED_SAMPLES) : "";
       for (const tool of tools.slice(0, MAX_TOOLS)) {
@@ -127,7 +135,9 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
       const failed = state === "failed";
       const round = lastRound(session.time, props.tracker.get(id), failed ? null : time);
       const elapsed = formatElapsed(round.endMs - round.startMs);
-      const step = failed ? session.outcome : state === "waiting" ? state : currentStep(id);
+      const step = failed ? session.outcome : isAsking(id) ? ASKING : state === "waiting" ? state : currentStep(id);
+      // Nothing moves while everything below waits for the user.
+      const isStill = !failed && ![id, ...descendants(sessions, id)].some(isAtWork);
       const used = tokensOf(id, round);
       const tokens = used && newTokens(sumTokens(used.map((tokens) => ({ tokens }))));
       return [
@@ -136,8 +146,8 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
           icon: "\u2699",
           tone: "warning",
           text: session.title ?? "subagent",
-          right: `${failed ? "\u2717" : spinner(time)} ${elapsed}`,
-          rightTone: failed ? "error" : "info",
+          right: isStill ? "?" : `${failed ? "\u2717" : spinner(time)} ${elapsed}`,
+          rightTone: failed ? "error" : isStill ? "warning" : "info",
         },
         {
           agentID: id,
@@ -199,7 +209,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
 
   return (
     <Card title="Activity">
-      <Show when={!isWorking()}>
+      <Show when={isIdle()}>
         <text fg={labelColor(context.theme)}>{"\u25cc Idle"}</text>
       </Show>
       <Index each={lines()}>

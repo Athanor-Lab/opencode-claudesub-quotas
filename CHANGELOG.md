@@ -4,6 +4,10 @@ What changed for the people who use the plugin. The rules for the numbers are in
 
 ## Unreleased
 
+### Changed
+
+- While OpenCode asks you something, the Activity card says "waiting for you" and stands still. Before, it looked busy.
+
 ### Fixed
 
 - A choice of short or full token numbers holds in every folder at once. Before, a window in another folder could go back to the old one.
