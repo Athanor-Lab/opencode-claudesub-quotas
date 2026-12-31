@@ -25,6 +25,10 @@ The same three cards live in the terminal's sidebar:
 
 <img src="https://raw.githubusercontent.com/Athanor-Lab/opencode-gauges/master/assets/terminal.png" alt="The Session, Activity and Claude plan cards in the terminal" width="900">
 
+**Click the Session card** and it opens up: how full the context is, what fills it, the last request, and what each model used.
+
+<img src="https://raw.githubusercontent.com/Athanor-Lab/opencode-gauges/master/assets/details.png" alt="The session's details: the context with its parts, the last request, the whole session and each model" width="700">
+
 ## Install
 
 ```sh
@@ -61,6 +65,7 @@ The card follows the model of the session: change model, and it shows that provi
 | --- | --- |
 | `/quota` | Shows the current limits in a notification |
 | `/quota-now` | Fetches them right away |
+| `/quota-session` | Opens the session's details, like a click on the card |
 | `/quota-tokens` | Switches between `524K` and `524,454` |
 | `/quota-refresh` | After every prompt, or every 30 seconds to 5 minutes |
 

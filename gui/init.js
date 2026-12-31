@@ -342,6 +342,114 @@ function priceKey(modelName) {
   return `claude-${name.replace(/[\s.]+/g, "-")}`;
 }
 
+// src/details.ts
+var PARTS = {
+  chat: "Messages",
+  reasoning: "Reasoning",
+  shell: "Shell",
+  files: "Files",
+  agents: "Subagents",
+  codemode: "Other tools",
+  media: "Images",
+  compaction: "Compaction summary",
+  skills: "Skills",
+  agents_global: "Instructions",
+  agents_local: "Instructions",
+  mcp: "MCP servers",
+  cm_catalog: "Tool definitions",
+  baseline: "System prompt",
+  notices: "Notices"
+};
+function detailsOf(input) {
+  const { context, subagents, prices } = input;
+  const count = (value) => formatTokens(value, input.fullTokens);
+  const usage = [...input.usage, ...subagents.usage];
+  const totals = sumTokens(usage);
+  const reasoning = usage.reduce((sum, { tokens }) => sum + tokens.reasoning, 0);
+  const cost = costOf(usage, prices);
+  const below = newTokens(sumTokens(subagents.usage));
+  return {
+    ...contextOf(context, count),
+    session: [
+      { label: "Input", value: count(totals.input) },
+      { label: "Output", value: count(totals.output - reasoning) },
+      { label: "Reasoning", value: count(reasoning) },
+      { label: "Cache write", value: count(totals.cacheWrite) },
+      { label: "Total", value: count(newTokens(totals)) },
+      { label: "Cache read", value: count(totals.cacheRead) },
+      { label: "Cache hits", value: hits(totals) },
+      ...cost ? [{ label: cost.estimated ? "List price" : "Cost", value: costText(cost) }] : [],
+      ...subagents.count > 0 ? [{ label: subagents.count === 1 ? "In 1 subagent" : `In ${subagents.count} subagents`, value: count(below) }] : []
+    ],
+    models: modelsOf(usage, prices, count)
+  };
+}
+function contextOf(context, count) {
+  if (!context || context.window.measured === 0)
+    return { context: null, last: [], parts: [] };
+  const { measured, limit, compactionTrigger, lastOutput, lastReasoning } = context.window;
+  const { last } = context.cache;
+  const times = context.compactionCount;
+  const notes = [
+    ...limit > 0 && compactionTrigger ? [`compacts at ${count(compactionTrigger)}`] : [],
+    ...times > 0 ? [`compacted ${times === 1 ? "once" : `${times} times`}`] : []
+  ];
+  const sizes = new Map;
+  for (const { id, tokens } of context.buckets) {
+    const label = PARTS[id] ?? id;
+    sizes.set(label, (sizes.get(label) ?? 0) + tokens);
+  }
+  const estimated = [...sizes.values()].reduce((sum, tokens) => sum + tokens, 0);
+  return {
+    context: {
+      value: limit > 0 ? `${count(measured)} / ${count(limit)}` : count(measured),
+      percent: limit > 0 ? Math.min(100, measured / limit * 100) : null,
+      share: limit > 0 ? shareOf(measured, limit) : "",
+      compactsAt: limit > 0 && compactionTrigger ? Math.min(100, compactionTrigger / limit * 100) : null,
+      note: notes.join(" · ")
+    },
+    last: [
+      { label: "Input", value: count(last.input) },
+      { label: "Output", value: count(lastOutput) },
+      { label: "Reasoning", value: count(lastReasoning) },
+      { label: "Cache write", value: count(last.cacheWrite) },
+      { label: "Cache read", value: count(last.cacheRead) },
+      { label: "Cache hits", value: hits(last) }
+    ],
+    parts: [...sizes].filter(([, tokens]) => tokens > 0).sort(([, left], [, right]) => right - left).map(([label, tokens]) => ({
+      label,
+      value: `~${count(tokens)}`,
+      percent: tokens / estimated * 100,
+      share: shareOf(tokens, estimated)
+    }))
+  };
+}
+function modelsOf(usage, prices, count) {
+  const models = new Map;
+  for (const used of usage) {
+    const key = used.model ? modelKey(used.model) : used.modelName;
+    models.set(key, [...models.get(key) ?? [], used]);
+  }
+  return [...models.values()].map((all) => ({ name: all[0].modelName || "Unknown model", tokens: newTokens(sumTokens(all)), all })).filter(({ tokens, all }) => tokens > 0 || all.some((used) => read(used.tokens) > 0)).sort((left, right) => right.tokens - left.tokens).map(({ name, tokens, all }) => {
+    const cost = costOf(all, prices);
+    return { label: name, tokens: `${count(tokens)} tokens`, value: cost ? costText(cost) : "" };
+  });
+}
+var read = (tokens) => tokens.cache.read;
+function hits({ input, cacheRead, cacheWrite }) {
+  return shareOf(cacheRead, input + cacheRead + cacheWrite);
+}
+function shareOf(value, total) {
+  if (value <= 0 || total <= 0)
+    return "0%";
+  if (value >= total)
+    return "100%";
+  const percent = value / total * 100;
+  if (percent < 0.1)
+    return "<0.1%";
+  return `${Math.min(99.9, Math.round(percent * 10) / 10).toFixed(1)}%`;
+}
+
 // src/graphics.ts
 var MAX_REPLIES = 33;
 var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
@@ -411,6 +519,27 @@ function sessionCard(store, modelName) {
     },
     replies: replies.length > 1 ? replies : [],
     longestReply: `max ${formatTokens(Math.max(0, ...replies), store.fullTokens())}`
+  };
+}
+function sessionDetails(store, modelName) {
+  const root = store.routed();
+  const session = root ? store.session(root) : undefined;
+  if (!root || !session)
+    return null;
+  const named = (item) => store.usage(item).map((used) => ({ ...used, modelName: used.model ? modelName(used.model) : "" }));
+  const below = store.descendants(root);
+  const model = store.model(root);
+  const context = store.context();
+  return {
+    ...detailsOf({
+      context: context ?? null,
+      usage: named(session),
+      subagents: { count: below.length, usage: below.flatMap(named) },
+      prices: store.prices(),
+      fullTokens: store.fullTokens()
+    }),
+    subtitle: [session.title, model && modelName(model)].filter(Boolean).join(" · "),
+    state: context === undefined ? "loading" : context === null ? "missing" : "known"
   };
 }
 function activityLines(store, now) {
@@ -609,6 +738,7 @@ function createStore(host) {
   const work = new Map;
   const earlier = new Map;
   const limits = new Map;
+  let context;
   let prices = new Map;
   let askedPrices = false;
   let settings = DEFAULT_SETTINGS;
@@ -742,6 +872,17 @@ function createStore(host) {
         return host.later(RETRY_S, () => void refreshLimits(id, maxAgeMs, directory));
       limits.set(id, { ...limits.get(id) ?? EMPTY, error: "no_server" });
     }
+    host.changed();
+  }
+  async function loadContext() {
+    const id = routed;
+    if (!id)
+      return;
+    const answer = await host.api.get(`/api/experimental/session/${id}/context/usage?topItems=1`);
+    if (routed !== id)
+      return;
+    if (answer?.data || context?.id !== id)
+      context = { id, usage: answer?.data ?? null };
     host.changed();
   }
   async function loadPrices(directory) {
@@ -934,6 +1075,8 @@ function createStore(host) {
     prices: () => prices,
     fullTokens: () => settings.fullTokens,
     toggleFullTokens: () => syncSettings({ fullTokens: !settings.fullTokens }),
+    loadContext,
+    context: () => context && context.id === routed ? context.usage : undefined,
     limits: () => {
       const provider = routed ? providerOf(routed) : undefined;
       return provider ? limits.get(provider) ?? null : null;
@@ -985,7 +1128,7 @@ var SEVERITY = {
 function createView(ui) {
   const row = (children, props = {}) => ui.row({ w: "full", gap: 8, align: "center", ...props }, children);
   const pair = (left, right, leftStyle = LABEL, rightStyle = VALUE) => row([ui.text(left, { ...leftStyle, ...FILL }), ui.text(right, rightStyle)]);
-  const card = (title, children, extra, age = "") => ui.col({ key: title, w: "full", ...CARD }, [
+  const card = (title, children, extra, age = "", props = {}) => ui.col({ key: title, w: "full", ...CARD, ...props }, [
     row([
       ui.text(title + age, { size: 12, weight: "medium", color: "text-strong", ...FILL }),
       ...extra ? [extra] : []
@@ -1003,8 +1146,8 @@ function createView(ui) {
       ui.text(level, LABEL)
     ];
   }
-  function sessionCard(data) {
-    return card("Session", [
+  function sessionCard(data, onDetails) {
+    const rows = [
       ...data.model ? [
         row([
           ui.text(data.model, { size: 13, weight: "medium", color: "text-strong", ...FILL }),
@@ -1031,6 +1174,66 @@ function createView(ui) {
           pair("Output per reply", data.longestReply, HINT, HINT)
         ])
       ] : []
+    ];
+    return card("Session", rows, undefined, "", {
+      hover: "surface-hover",
+      press: "surface-press",
+      focusable: true,
+      cursor: "pointer",
+      role: "button",
+      label: "Show the session's details",
+      onPress: onDetails
+    });
+  }
+  function details(data) {
+    const section = (title, note, children) => ui.col({ key: title, w: "full", gap: 6 }, [
+      row([
+        ui.text(title, { size: 13, weight: "medium", color: "text-strong", ...FILL }),
+        ...note ? [ui.text(note, HINT)] : []
+      ]),
+      ...children
+    ]);
+    const numbers = (rows) => {
+      const half = Math.ceil(rows.length / 2);
+      const column = (part) => ui.col({ w: "47%", gap: 4 }, part.map((item) => pair(item.label, item.value)));
+      return ui.row({ w: "full", justify: "between", align: "start" }, [column(rows.slice(0, half)), column(rows.slice(half))]);
+    };
+    const { context } = data;
+    const body = ui.col({ w: "full", gap: 18, px: 16, pt: 4, pb: 20 }, [
+      ...context ? [
+        section("Context", context.note, [
+          pair(context.value, context.share, VALUE, { ...VALUE, weight: "semibold", color: "text-strong" }),
+          ...context.percent === null ? [] : [
+            ui.progressBar({
+              w: "full",
+              value: context.percent,
+              max: 100,
+              height: BAR_HEIGHT,
+              tone: context.compactsAt !== null && context.percent >= context.compactsAt * 0.9 ? "warning" : "success",
+              label: "Context"
+            })
+          ]
+        ])
+      ] : [],
+      ...data.parts.length ? [
+        section("What fills it", "estimated by OpenCode", data.parts.map((part) => row([
+          ui.text(part.label, { ...LABEL, w: 130 }),
+          ui.progressBar({ grow: 1, value: part.percent, max: 100, height: BAR_HEIGHT, tone: "accent", label: part.label }),
+          ui.text(part.value, { ...VALUE, w: 72, textAlign: "end" }),
+          ui.text(part.share, { ...ASIDE, w: 44, textAlign: "end" })
+        ], { key: part.label })))
+      ] : [],
+      ...data.last.length ? [section("Last request", "", [numbers(data.last)])] : [],
+      ...data.state === "loading" ? [row([ui.loader({ size: 12 }), ui.text("Reading the context…", LABEL)])] : [],
+      ...data.state === "missing" ? [ui.text("This version of OpenCode doesn't tell what fills the context", LABEL)] : [],
+      section("Whole session", "", [numbers(data.session)]),
+      ...data.models.length ? [
+        section("By model", "", data.models.map((model) => pair(model.label, [model.tokens, model.value].filter(Boolean).join(" · "))))
+      ] : []
+    ]);
+    return ui.col({ w: "full", shrink: true, minH: 0 }, [
+      ui.dialogHeader({ title: "Session", description: data.subtitle }),
+      ui.col({ w: "full", shrink: true, minH: 0, scrollY: true }, [body])
     ]);
   }
   function mark(line) {
@@ -1101,9 +1304,9 @@ function createView(ui) {
       ...data.loading ? [row([ui.loader({ size: 12 }), ui.text("Loading…", LABEL)], { gap: 6 })] : []
     ], badge, data.age);
   }
-  return function column(cards, open) {
+  function column(cards, open, onDetails) {
     const content = [
-      ...cards.session ? [sessionCard(cards.session)] : [],
+      ...cards.session ? [sessionCard(cards.session, onDetails)] : [],
       ...cards.activity.length ? [
         card("Activity", [
           ui.col({ w: "full", gap: 2 }, cards.activity.map((line, index) => activityLine(line, index, open)))
@@ -1114,12 +1317,15 @@ function createView(ui) {
     return ui.col({ w: COLUMN_WIDTH, h: "full", pr: MARGIN, pb: MARGIN }, [
       ui.col({ w: "full", h: "full", gap: 8, scrollY: true }, content)
     ]);
-  };
+  }
+  return { column, details };
 }
 
 // src/gui/init.ts
 var TICK_S = 1;
 var MIN_WINDOW = 960;
+var DETAILS = "session";
+var CHANGES = new Set(["session.step.ended", "session.compaction.ended", "session.revert.committed", "session.model.selected"]);
 var plugin = require("@opencode/plugin");
 var ui = require("@opencode/ui");
 module.exports = plugin.defineWindow((ctx) => {
@@ -1130,7 +1336,8 @@ module.exports = plugin.defineWindow((ctx) => {
   const tabs = ctx.GetService("Tabs");
   const hidden = ctx.GetService("Store").Value("column-hidden", false);
   const changed = ctx.CreateSignal();
-  const column = createView(ui);
+  const dialog = ctx.GetService("Dialog");
+  const { column, details } = createView(ui);
   let roomy = true;
   const store = createStore({
     api: {
@@ -1158,7 +1365,12 @@ module.exports = plugin.defineWindow((ctx) => {
     store.open(sessionOnScreen()?.id, route.server ?? undefined);
   }
   for (const prefix of ["session.", SETTINGS_EVENT])
-    server.OnEvent(prefix).Connect((event) => store.handle(event.type, event.data));
+    server.OnEvent(prefix).Connect((event) => {
+      store.handle(event.type, event.data);
+      const { sessionID } = event.data;
+      if (CHANGES.has(event.type) && sessionID === store.routed() && dialog.IsOpen(DETAILS))
+        store.loadContext();
+    });
   server.Connected.Connect((up) => {
     if (up)
       follow();
@@ -1197,6 +1409,22 @@ module.exports = plugin.defineWindow((ctx) => {
     group: "Limits",
     run: () => void store.toggleFullTokens()
   });
+  function showDetails() {
+    if (!sessionOnScreen())
+      return;
+    store.loadContext();
+    dialog.Open(DETAILS);
+  }
+  ctx.AddCommand({ id: "session", title: "Limits: show the session's details", group: "Limits", run: showDetails });
+  ctx.AddDialog({
+    id: DETAILS,
+    title: "Session",
+    size: "tall",
+    render: (view) => view.Memo("details", `${store.routed()}:${changed.Version()}`, () => {
+      const data = sessionDetails(store, modelName);
+      return data ? details(data) : ui.col({});
+    })
+  });
   ctx.AddSlot({
     id: "column",
     at: "window.right",
@@ -1216,7 +1444,7 @@ module.exports = plugin.defineWindow((ctx) => {
           session: sessionCard(store, modelName),
           activity: activityLines(store, now),
           plan: limits ? planCard(limits, now) : null
-        }, (sessionID) => tabs.Open({ sessionId: sessionID, ...shown.server ? { server: shown.server } : {} }));
+        }, (sessionID) => tabs.Open({ sessionId: sessionID, ...shown.server ? { server: shown.server } : {} }), showDetails);
       });
     }
   });

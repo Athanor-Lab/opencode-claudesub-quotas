@@ -11,6 +11,7 @@ import {
   isUnusedModel,
   planTitle,
 } from "../format.js";
+import { detailsOf, type Details } from "../details.js";
 import { costOf, costText, countOtherModels, newTokens, sumTokens } from "../session.js";
 import { paceCell } from "../graphics.js";
 import { lastRound } from "../round.js";
@@ -114,6 +115,35 @@ export function sessionCard(store: Store, modelName: ModelName): SessionCard | n
     },
     replies: replies.length > 1 ? replies : [],
     longestReply: `max ${formatTokens(Math.max(0, ...replies), store.fullTokens())}`,
+  };
+}
+
+export interface SessionDetails extends Details {
+  /** The session's title and its model. */
+  subtitle: string;
+  /** What OpenCode answered about the context. */
+  state: "loading" | "missing" | "known";
+}
+
+export function sessionDetails(store: Store, modelName: ModelName): SessionDetails | null {
+  const root = store.routed();
+  const session = root ? store.session(root) : undefined;
+  if (!root || !session) return null;
+  const named = (item: SessionInfo) =>
+    store.usage(item).map((used) => ({ ...used, modelName: used.model ? modelName(used.model) : "" }));
+  const below = store.descendants(root);
+  const model = store.model(root);
+  const context = store.context();
+  return {
+    ...detailsOf({
+      context: context ?? null,
+      usage: named(session),
+      subagents: { count: below.length, usage: below.flatMap(named) },
+      prices: store.prices(),
+      fullTokens: store.fullTokens(),
+    }),
+    subtitle: [session.title, model && modelName(model)].filter(Boolean).join(" \u00b7 "),
+    state: context === undefined ? "loading" : context === null ? "missing" : "known",
   };
 }
 

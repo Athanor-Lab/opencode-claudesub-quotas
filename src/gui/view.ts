@@ -3,7 +3,8 @@ import { effortDots } from "../graphics.js";
 import { planStyle } from "../plasma.js";
 import type { Severity } from "../types.js";
 import type { Ui, UiNode, UiProps } from "./host.js";
-import { BAR_WIDTH, type Line, type PlanCard, type SessionCard } from "./model.js";
+import type { Detail } from "../details.js";
+import { BAR_WIDTH, type Line, type PlanCard, type SessionCard, type SessionDetails } from "./model.js";
 
 /** Around a card's content, and at the right of the column. */
 const PAD = 12;
@@ -40,8 +41,8 @@ export function createView(ui: Ui) {
     ui.row({ w: "full", gap: 8, align: "center", ...props }, children);
   const pair = (left: string, right: string, leftStyle = LABEL, rightStyle = VALUE) =>
     row([ui.text(left, { ...leftStyle, ...FILL }), ui.text(right, rightStyle)]);
-  const card = (title: string, children: UiNode[], extra?: UiNode, age = "") =>
-    ui.col({ key: title, w: "full", ...CARD }, [
+  const card = (title: string, children: UiNode[], extra?: UiNode, age = "", props: UiProps = {}) =>
+    ui.col({ key: title, w: "full", ...CARD, ...props }, [
       row(
         [
           ui.text(title + age, { size: 12, weight: "medium", color: "text-strong", ...FILL }),
@@ -71,8 +72,8 @@ export function createView(ui: Ui) {
     ];
   }
 
-  function sessionCard(data: SessionCard): UiNode {
-    return card("Session", [
+  function sessionCard(data: SessionCard, onDetails: () => void): UiNode {
+    const rows = [
       ...(data.model
         ? [
             row([
@@ -112,6 +113,97 @@ export function createView(ui: Ui) {
             ]),
           ]
         : []),
+    ];
+    return card("Session", rows, undefined, "", {
+      hover: "surface-hover",
+      press: "surface-press",
+      focusable: true,
+      cursor: "pointer",
+      role: "button",
+      label: "Show the session's details",
+      onPress: onDetails,
+    });
+  }
+
+  /** A dialog's body: the context, what fills it, and what was used. */
+  function details(data: SessionDetails): UiNode {
+    const section = (title: string, note: string, children: UiNode[]) =>
+      ui.col({ key: title, w: "full", gap: 6 }, [
+        row([
+          ui.text(title, { size: 13, weight: "medium", color: "text-strong", ...FILL }),
+          ...(note ? [ui.text(note, HINT)] : []),
+        ]),
+        ...children,
+      ]);
+    /** Two columns, read from top to bottom. */
+    const numbers = (rows: Detail[]) => {
+      const half = Math.ceil(rows.length / 2);
+      const column = (part: Detail[]) =>
+        ui.col(
+          { w: "47%", gap: 4 },
+          part.map((item) => pair(item.label, item.value)),
+        );
+      return ui.row({ w: "full", justify: "between", align: "start" }, [column(rows.slice(0, half)), column(rows.slice(half))]);
+    };
+    const { context } = data;
+    const body = ui.col({ w: "full", gap: 18, px: 16, pt: 4, pb: 20 }, [
+      ...(context
+        ? [
+            section("Context", context.note, [
+              pair(context.value, context.share, VALUE, { ...VALUE, weight: "semibold", color: "text-strong" }),
+              ...(context.percent === null
+                ? []
+                : [
+                    ui.progressBar({
+                      w: "full",
+                      value: context.percent,
+                      max: 100,
+                      height: BAR_HEIGHT,
+                      tone: context.compactsAt !== null && context.percent >= context.compactsAt * 0.9 ? "warning" : "success",
+                      label: "Context",
+                    }),
+                  ]),
+            ]),
+          ]
+        : []),
+      ...(data.parts.length
+        ? [
+            section(
+              "What fills it",
+              "estimated by OpenCode",
+              data.parts.map((part) =>
+                row(
+                  [
+                    ui.text(part.label, { ...LABEL, w: 130 }),
+                    ui.progressBar({ grow: 1, value: part.percent, max: 100, height: BAR_HEIGHT, tone: "accent", label: part.label }),
+                    ui.text(part.value, { ...VALUE, w: 72, textAlign: "end" }),
+                    ui.text(part.share, { ...ASIDE, w: 44, textAlign: "end" }),
+                  ],
+                  { key: part.label },
+                ),
+              ),
+            ),
+          ]
+        : []),
+      ...(data.last.length ? [section("Last request", "", [numbers(data.last)])] : []),
+      ...(data.state === "loading" ? [row([ui.loader({ size: 12 }), ui.text("Reading the context\u2026", LABEL)])] : []),
+      ...(data.state === "missing"
+        ? [ui.text("This version of OpenCode doesn't tell what fills the context", LABEL)]
+        : []),
+      section("Whole session", "", [numbers(data.session)]),
+      ...(data.models.length
+        ? [
+            section(
+              "By model",
+              "",
+              data.models.map((model) => pair(model.label, [model.tokens, model.value].filter(Boolean).join(" \u00b7 "))),
+            ),
+          ]
+        : []),
+    ]);
+    return ui.col({ w: "full", shrink: true, minH: 0 }, [
+      ui.dialogHeader({ title: "Session", description: data.subtitle }),
+      ui.col({ w: "full", shrink: true, minH: 0, scrollY: true }, [body]),
     ]);
   }
 
@@ -217,9 +309,9 @@ export function createView(ui: Ui) {
     );
   }
 
-  return function column(cards: Cards, open: (sessionID: string) => void): UiNode {
+  function column(cards: Cards, open: (sessionID: string) => void, onDetails: () => void): UiNode {
     const content = [
-      ...(cards.session ? [sessionCard(cards.session)] : []),
+      ...(cards.session ? [sessionCard(cards.session, onDetails)] : []),
       ...(cards.activity.length
         ? [
             card("Activity", [
@@ -235,5 +327,7 @@ export function createView(ui: Ui) {
     return ui.col({ w: COLUMN_WIDTH, h: "full", pr: MARGIN, pb: MARGIN }, [
       ui.col({ w: "full", h: "full", gap: 8, scrollY: true }, content),
     ]);
-  };
+  }
+
+  return { column, details };
 }

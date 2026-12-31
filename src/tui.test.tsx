@@ -93,6 +93,7 @@ test("the commands are grouped like their titles", async () => {
   expect(pretended.commands.map(({ group, slash }) => [group, slash.name])).toEqual([
     ["Limits", "quota"],
     ["Limits", "quota-now"],
+    ["Limits", "quota-session"],
     ["Limits", "quota-refresh"],
     ["Limits", "quota-tokens"],
   ]);

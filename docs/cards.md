@@ -54,6 +54,18 @@ The columns are model, input, output, cache write and cache read. A model is loo
 
 Each reply is priced with the model that wrote it, also after you change model. With the Claude Agent provider, cache writes cost twice the input and not what the fourth column says: in the sessions OpenCode opens, also for subagents, Claude Code keeps its cache for an hour, and the list has the price for five minutes. OpenCode doesn't tell the two apart.
 
+### The details
+
+A click on the card, or `/quota-session`, opens them over the conversation. They follow the session while they are open. Esc closes them, and the arrows scroll when they don't fit.
+
+- **Context.** What the last request sent, as the provider counted it, over the most the model takes. The mark on the bar is where OpenCode compacts the session by itself.
+- **What fills it.** OpenCode's own estimate, largest first. "Shell" and "Files" are the calls and their results, "Other tools" the rest of them, also from MCP servers. "Instructions" are files like `AGENTS.md`, and "Tool definitions" what the model is told about its tools. The parts don't add up exactly to the context, because they are estimated from the length of the text.
+- **Last request.** Of this session only, without its subagents. "Cache hits" is how much of what was sent came from the cache.
+- **Whole session.** The numbers of the card, with its subagents, and how much of the total is theirs. Here reasoning has its own line.
+- **By model.** The tokens without cache reads, and the price when it is known.
+
+OpenCode's endpoint for the context is experimental. When it doesn't answer, the details say so and leave out the first three.
+
 ## Activity
 
 The card says `Idle` while nothing works. Otherwise it shows the reasoning or reply being written with its speed, running tools, the last three files written and every subagent at work with its current step. The time and the tokens of a subagent are of its last round, from when it was woken up. The tokens arrive when a step ends, and are left out when the start of the round can't be read. Click a subagent to open its session, and press Esc to come back. A subagent leaves the card when it finishes, and its tokens stay in the session's total. Files, and subagents that failed or were interrupted, stay until your next prompt. Counts marked with `~` are estimated from the text length.
@@ -70,7 +82,8 @@ It differs from the terminal in a few places:
 
 - The plan's name is a still badge.
 - A click on a subagent opens it, and Esc goes back.
+- In the session's details the context's bar has no mark. Where OpenCode compacts is only written above it.
 - The server part reads `~/.claude/pricing.tsv`, so the file has to be on the machine where the server runs.
-- `animate`, `rounded` and the `/quota` commands are for the terminal only. The command palette has *Limits: short or full token numbers*, which does the same as `/quota-tokens`: the choice holds in the app and in every terminal.
+- `animate`, `rounded` and the `/quota` commands are for the terminal only. The command palette has *Limits: show the session's details*, and *Limits: short or full token numbers*, which does the same as `/quota-tokens`: the choice holds in the app and in every terminal.
 
 It was tested with OpenCode Desktop 2.6.7 and 2.7.0.

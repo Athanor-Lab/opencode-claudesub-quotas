@@ -132,6 +132,8 @@ async function start(
     /** Messages of the subagents that work since `busyMs`, newest first. */
     working?: Record<string, object[]>;
     busyMs?: number;
+    /** What OpenCode answers about the context. An older one doesn't. */
+    context?: object;
   } = {},
 ) {
   const sessions: Record<string, any> = {
@@ -161,9 +163,13 @@ async function start(
   const commands: Record<string, () => void> = {};
   const settings = { fullTokens: false };
   let slot: any;
+  let dialog: any;
+  let isDialogOpen = false;
+  const context = options.context;
 
   function get(path: string): unknown {
     paths.push(path);
+    if (path.startsWith("/api/experimental/")) return context && { data: context };
     if (path === "/api/session/active") return { data: options.working ?? {} };
     const history = /^\/api\/session\/(\w+)\/message\?(?:order=desc&)?limit=\d+(?:&cursor=(\d+))?$/.exec(path);
     if (history) {
@@ -232,6 +238,7 @@ async function start(
     },
     Layout: { Narrow: () => options.narrow === true },
     Tabs: { Open: (spec: unknown) => void opened.push(spec) },
+    Dialog: { Open: () => void (isDialogOpen = true), IsOpen: () => isDialogOpen },
   };
 
   const module: { exports?: any } = {};
@@ -248,6 +255,7 @@ async function start(
     AddCommand: (spec: { id: string; run: () => void }) => (commands[spec.id] = spec.run),
     AddTitlebarItem: (spec: unknown) => ((button = spec), { Refresh: () => {} }),
     AddSlot: (spec: unknown) => (slot = spec),
+    AddDialog: (spec: unknown) => (dialog = spec),
     FocusChanged: focus,
     Disposing: signal(),
   });
@@ -263,8 +271,13 @@ async function start(
     fired: () => fired,
     draw: (width = 1440): Node | null =>
       slot.render({ Memo: (_: string, __: string, build: () => Node) => build() }, { width }),
+    /** The open dialog, or null. */
+    drawDialog: (): Node | null =>
+      isDialogOpen ? dialog.render({ Memo: (_: string, __: string, build: () => Node) => build() }) : null,
+    closeDialog: () => void (isDialogOpen = false),
     button: () => button.show(),
     toggle: () => commands["toggle"]!(),
+    showDetails: () => commands["session"]!(),
     async toggleTokens() {
       commands["tokens"]!();
       await settle();
@@ -289,6 +302,67 @@ async function start(
 }
 
 const ended = (sessionID: string) => ["session.execution.succeeded", { sessionID }] as const;
+
+describe("the session's details", () => {
+  const CONTEXT = {
+    compactionCount: 0,
+    estimatedTotal: 100,
+    window: { measured: 187_420, limit: 1_000_000, compactionTrigger: 850_000, lastOutput: 1_284, lastReasoning: 312 },
+    cache: { last: { input: 6, cacheRead: 184_902, cacheWrite: 2_512 } },
+    buckets: [
+      { id: "shell", tokens: 75 },
+      { id: "chat", tokens: 25 },
+    ],
+  };
+  const asks = (paths: string[]) => paths.filter((path) => path.startsWith("/api/experimental/"));
+
+  test("open with a click on the card, and only then ask what fills the context", async () => {
+    const app = await start({ context: CONTEXT });
+    expect(app.drawDialog()).toBeNull();
+    expect(asks(app.paths)).toEqual([]);
+    all(app.draw()).find((item) => item.props["key"] === "Session")!.props["onPress"]();
+    expect(texts(app.drawDialog())).toContain("Reading the context\u2026");
+    await settle();
+    expect(asks(app.paths)).toEqual(["/api/experimental/session/root/context/usage?topItems=1"]);
+    const words = texts(app.drawDialog()).join(" | ");
+    expect(all(app.drawDialog()).find((item) => item.type === "dialogHeader")!.props).toEqual({
+      title: "Session",
+      description: "root \u00b7 Claude Opus 5.6",
+    });
+    expect(words).toStartWith("Context | compacts at 850K | 187K / 1.0M | 18.7% | What fills it");
+    expect(words).toContain("Shell | ~75 | 75.0% | Messages | ~25 | 25.0% | Last request | Input | 6 | Output | 1.3K");
+    expect(words).toContain("In 1 subagent | 12K | By model | Claude Opus 5.6 | 25K tokens \u00b7 \u2248 $0.36");
+    expect(words).not.toContain("Reading");
+  });
+
+  test("follow the session while they are open", async () => {
+    const app = await start({ context: CONTEXT });
+    app.showDetails();
+    await settle();
+    await app.emit("session.step.ended", { sessionID: "root" });
+    await app.emit("session.step.ended", { sessionID: "child" });
+    expect(asks(app.paths)).toHaveLength(2);
+    app.closeDialog();
+    await app.emit("session.step.ended", { sessionID: "root" });
+    expect(asks(app.paths)).toHaveLength(2);
+  });
+
+  test("say what an older OpenCode can't tell", async () => {
+    const app = await start();
+    app.showDetails();
+    await settle();
+    const words = texts(app.drawDialog());
+    expect(words).toContain("This version of OpenCode doesn't tell what fills the context");
+    expect(words).toContain("Whole session");
+    expect(words).not.toContain("Last request");
+  });
+
+  test("have nothing to show without a session", async () => {
+    const app = await start({ sessionId: null });
+    app.showDetails();
+    expect(app.drawDialog()).toBeNull();
+  });
+});
 
 describe("the column", () => {
   test("adds up the session and its subagents, with cache reads out of the total", async () => {

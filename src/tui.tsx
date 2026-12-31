@@ -5,8 +5,10 @@ import { ActivityCard } from "./activity-card.js";
 import { createActivityTracker, createReplyWatcher } from "./activity.js";
 import { PlanCard, SessionCard } from "./cards.js";
 import { planTitle, renderPanel } from "./format.js";
+import { createEarlierReader } from "./models-reader.js";
 import { Quotas, type LimitsOutput, type SettingsInput } from "./rpc.js";
 import { loadPrices } from "./pricing.js";
+import { SessionDialog } from "./session-dialog.js";
 import type { Prices } from "./session.js";
 import { SETTINGS_EVENT, type QuotaState, type Settings } from "./types.js";
 
@@ -113,11 +115,26 @@ export default Plugin.define({
       }
     });
 
+    // Reads a long session once, for the card and for the details.
+    const earlierOf = createEarlierReader(context.client.message);
+    function showDetails(sessionID: string): void {
+      context.ui.dialog.show(() => (
+        <SessionDialog sessionID={sessionID} prices={prices()} fullTokens={fullTokens() === true} earlierOf={earlierOf} />
+      ));
+      context.ui.dialog.set({ size: "large" });
+    }
+
     context.ui.slot({
       append: "sidebar.content",
       render: (input) => (
         <box flexDirection="column">
-          <SessionCard sessionID={input.sessionID} prices={prices()} fullTokens={fullTokens() === true} />
+          <SessionCard
+            sessionID={input.sessionID}
+            prices={prices()}
+            fullTokens={fullTokens() === true}
+            earlierOf={earlierOf}
+            onOpen={() => showDetails(input.sessionID)}
+          />
           <ActivityCard sessionID={input.sessionID} tracker={tracker} fullTokens={fullTokens() === true} />
         </box>
       ),
@@ -169,6 +186,18 @@ export default Plugin.define({
           run: async () => {
             await update(current(), 0);
             showPanel(states()[current() ?? ""]?.error ? "Refresh failed" : "Limits refreshed", 5000);
+          },
+        },
+        {
+          id: "quota.session",
+          title: "Limits: show the session's details",
+          group: "Limits",
+          palette: true,
+          slash: { name: "quota-session" },
+          run: () => {
+            const route = context.ui.router.current();
+            if (route.type === "session") return showDetails(route.sessionID);
+            context.ui.toast.show({ message: "Open a session to see its details", variant: "info" });
           },
         },
         {

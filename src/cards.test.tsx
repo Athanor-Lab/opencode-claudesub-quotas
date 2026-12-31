@@ -49,6 +49,13 @@ describe("Session", () => {
     expect((await rows())[0]).toEndWith("\u25cf\u25cf\u25cf\u25cb\u25cb high");
   });
 
+  test("doesn't tell an effort that is only the model's own", async () => {
+    const context = createContext();
+    context.addSession({ id: "main", model: { id: "opus", providerID: "claude-agent", variant: "default" } });
+    const { rows } = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} fullTokens={false} />);
+    expect((await rows())[0]!.trimEnd()).toBe("Claude Opus 5.6");
+  });
+
   test("has no cost before the first token", async () => {
     const context = createContext();
     context.addSession({ id: "main" });

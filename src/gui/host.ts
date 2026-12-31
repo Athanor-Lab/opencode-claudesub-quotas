@@ -18,6 +18,8 @@ export interface Ui {
   progressBar(props: UiProps): UiNode;
   chart(props: UiProps): UiNode;
   divider(props?: UiProps): UiNode;
+  /** Has the button that closes the dialog. */
+  dialogHeader(props: UiProps): UiNode;
 }
 
 export interface Signal<T extends unknown[] = []> {
@@ -61,6 +63,7 @@ export interface Services {
   Store: { Value<T>(name: string, initial: T): { Get(): T; Set(value: T): void; Changed: Signal<[T]> } };
   Layout: { Narrow(): boolean };
   Tabs: { Open(spec: { sessionId: string; server?: string }): unknown };
+  Dialog: { Open(id: string): void; IsOpen(id: string): boolean };
 }
 
 export interface WindowContext {
@@ -77,6 +80,12 @@ export interface WindowContext {
     id: string;
     at: "window.right";
     render: (view: View, props: { width?: number; height?: number }) => UiNode;
+  }): unknown;
+  AddDialog(spec: {
+    id: string;
+    title?: string;
+    size?: "normal" | "tall" | "large" | "x-large";
+    render: (view: View) => UiNode;
   }): unknown;
   FocusChanged: Signal<[boolean]>;
   Disposing: Signal<[]>;
