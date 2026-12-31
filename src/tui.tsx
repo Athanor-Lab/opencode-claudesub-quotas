@@ -121,7 +121,7 @@ export default Plugin.define({
       context.ui.dialog.show(() => (
         <SessionDialog sessionID={sessionID} prices={prices()} fullTokens={fullTokens() === true} earlierOf={earlierOf} />
       ));
-      context.ui.dialog.set({ size: "large" });
+      context.ui.dialog.set({ size: "large", centered: true });
     }
 
     context.ui.slot({

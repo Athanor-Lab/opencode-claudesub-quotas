@@ -134,3 +134,15 @@ test("/quota-tokens holds in every window", async () => {
   expect(await input()).toBe("524K");
   expect(pretended.toasts).toHaveLength(1);
 });
+
+test("the session's details open in the middle of the screen", async () => {
+  const pretended = createContext();
+  const placed: object[] = [];
+  pretended.context.ui.dialog.set = (options) => void placed.push(options);
+  await start(pretended);
+  pretended.addSession({ id: "main" });
+  pretended.setRoute({ type: "session", sessionID: "main" });
+  await pretended.run("quota-session");
+  expect(pretended.dialogs).toHaveLength(1);
+  expect(placed).toEqual([{ size: "large", centered: true }]);
+});

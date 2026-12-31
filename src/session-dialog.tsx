@@ -19,6 +19,8 @@ const GAP = 4;
 /** The columns of a part of the context: its name, its tokens and its share. The bar takes what is left. */
 const PART = { name: 18, tokens: 10, share: 6, gap: 2 };
 const MIN_BAR = 4;
+/** The rows of the title and of the margins, inside and outside the dialog. */
+const AROUND = 10;
 /** What changes the context of a session. */
 const CHANGES = new Set(["session.step.ended", "session.compaction.ended", "session.revert.committed", "session.model.selected"]);
 
@@ -171,7 +173,7 @@ export function SessionDialog(props: { sessionID: string; prices: Prices; fullTo
       </box>
       <scrollbox
         ref={(box: ScrollBoxRenderable) => (scroll = box)}
-        maxHeight={Math.max(5, screen().height - Math.floor(screen().height / 4) - 6)}
+        maxHeight={Math.max(5, screen().height - AROUND)}
         contentOptions={{ minHeight: 0 }}
         scrollbarOptions={{ visible: false }}
       >

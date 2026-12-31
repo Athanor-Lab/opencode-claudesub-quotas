@@ -125,7 +125,7 @@ export function createContext(options: Record<string, unknown> = {}) {
       dialog: {
         select: async (_options: { options: Array<{ title: string; value: number }> }): Promise<unknown> => undefined,
         show: (render: () => JSX.Element) => void dialogs.push(render),
-        set: () => {},
+        set: (_options: { size?: string; centered?: boolean }) => {},
         clear: () => void dialogs.pop(),
       },
       slot: ({ append, prepend, render }: { append?: string; prepend?: string; render: (typeof slots)[string] }) =>
