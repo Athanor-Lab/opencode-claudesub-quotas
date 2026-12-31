@@ -9,6 +9,8 @@ import { createStore, type ModelRef } from "./store.js";
 import { createView } from "./view.js";
 
 const TICK_S = 1;
+/** How many ticks between two looks at the limits, while a reply is on. */
+const LOOK_TICKS = 5;
 /** Narrower windows keep their room for the conversation. */
 const MIN_WINDOW = 960;
 /** The dialog with everything about the session. */
@@ -164,9 +166,13 @@ module.exports = plugin.defineWindow((ctx) => {
   let focused = true;
   let drawnClock = "";
   let timer: unknown;
+  let ticks = 0;
   function tick(): void {
     timer = task.delay(TICK_S, tick);
     if (!focused || hidden.Get() || !sessionOnScreen()) return;
+    // Also while it waits: opencode-pitstop stops a reply because of numbers newer than these.
+    if (store.idle()) ticks = 0;
+    else if (++ticks % LOOK_TICKS === 0) void store.lookAtLimits();
     const clock = clockKey(store.limits(), Date.now());
     if (!store.busy() && clock === drawnClock) return;
     drawnClock = clock;

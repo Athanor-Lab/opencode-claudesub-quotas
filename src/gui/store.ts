@@ -246,6 +246,16 @@ export function createStore(host: StoreHost) {
     host.changed();
   }
 
+  /** Takes what the server already knows, because another window or plugin can have asked. Makes no request to the provider. */
+  async function lookAtLimits(): Promise<void> {
+    const id = routed && providerOf(routed);
+    if (!id) return;
+    const output = await host.api.rpc<LimitsOutput>("limits", { id, maxAgeMs: null }, directoryOf(routed));
+    if (!output || output.state === undefined || isDeepEqual(output.state, limits.get(id))) return;
+    limits.set(id, output.state);
+    host.changed();
+  }
+
   /** Asks what fills the context of the session on screen. Only the details need it. */
   async function loadContext(): Promise<void> {
     const id = routed;
@@ -474,6 +484,7 @@ export function createStore(host: StoreHost) {
     fullTokens: () => settings.fullTokens,
     toggleFullTokens: () => syncSettings({ fullTokens: !settings.fullTokens }),
     loadContext,
+    lookAtLimits,
     /** Undefined until OpenCode answers. */
     context: () => (context && context.id === routed ? context.usage : undefined),
     limits: () => {
@@ -484,3 +495,5 @@ export function createStore(host: StoreHost) {
 }
 
 export type Store = ReturnType<typeof createStore>;
+
+const isDeepEqual = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);

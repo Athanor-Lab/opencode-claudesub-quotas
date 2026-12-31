@@ -671,6 +671,34 @@ describe("fetching the limits", () => {
     expect(app.asked).toEqual([{ id: "openai", maxAgeMs: 300_000 }]);
   });
 
+  test("looks at what is already known every few seconds while a reply is on, also when it waits", async () => {
+    const options = { limits: LIMITS };
+    const app = await start(options);
+    app.asked.length = 0;
+    for (let i = 0; i < 10; i++) await app.tick();
+    expect(app.asked).toEqual([]);
+
+    await app.emit("session.execution.started", { sessionID: "root" });
+    await app.emit("form.created", { form: { id: "frm_1", sessionID: "root" } });
+    // opencode-pitstop asked again before the next request, and stopped it.
+    options.limits = { ...LIMITS, rows: [{ ...LIMITS.rows[0]!, percent: 98 }], fetchedAtMs: NOW };
+    for (let i = 0; i < 5; i++) await app.tick();
+    // Null never makes a request to the provider.
+    expect(app.asked).toEqual([{ id: "claude-agent", maxAgeMs: null }]);
+    expect(card(app.draw(), "Claude plan")).toContain("98%");
+
+    // The same numbers don't draw again, once the clock has caught up with the new ones.
+    await app.tick();
+    const fired = app.fired();
+    for (let i = 0; i < 5; i++) await app.tick();
+    expect(app.asked).toHaveLength(2);
+    expect(app.fired()).toBe(fired);
+
+    app.focus(false);
+    for (let i = 0; i < 10; i++) await app.tick();
+    expect(app.asked).toHaveLength(2);
+  });
+
   test("says that the server part is missing after three tries", async () => {
     const app = await start({ serverPart: false });
     expect(card(app.draw(), "Limits")).toEqual([]);
