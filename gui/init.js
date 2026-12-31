@@ -1264,7 +1264,7 @@ function createView(ui) {
     ]);
   }
   function details(data, now) {
-    const section = (title, note, children, extra = []) => ui.col({ key: title, w: "full", gap: 7 }, [
+    const section = (title, note, children, extra = []) => ui.col({ key: title, w: "full", gap: 11 }, [
       row([
         ui.text(title, { size: 13, weight: "semibold", color: "text-strong", noWrap: true }),
         ...extra,
@@ -1275,7 +1275,7 @@ function createView(ui) {
     ]);
     const columns = (rows) => {
       const half = Math.ceil(rows.length / 2);
-      const column = (part) => ui.col({ w: "47%", gap: 5 }, part);
+      const column = (part) => ui.col({ w: "46%", gap: 8 }, part);
       return ui.row({ w: "full", justify: "between", align: "start" }, [column(rows.slice(0, half)), column(rows.slice(half))]);
     };
     const counts = (rows) => columns(rows.map(({ kind, label, value }) => {
@@ -1283,7 +1283,7 @@ function createView(ui) {
       const { mark, color } = COUNTS[kind];
       return row([dot(mark), ui.text(label, { ...LABEL, ...FILL }), ui.text(value, { ...VALUE, ...weight, color })]);
     }));
-    const limitOf = ({ row: limit, label, value, left, gone, isFast }) => ui.col({ key: label, w: "full", gap: 5 }, [
+    const limitOf = ({ row: limit, label, value, left, gone, isFast }) => ui.col({ key: label, w: "full", gap: 7 }, [
       pair(label, value, VALUE, { ...VALUE, weight: "semibold", color: SEVERITY[limit.severity].color }),
       ...left ? [
         markedBar(label, limit.percent, SEVERITY[limit.severity].tone, goneShare(limit.resetsAt, limit.windowMs, now)),
@@ -1291,10 +1291,10 @@ function createView(ui) {
       ] : []
     ]);
     const { context, plan } = data;
-    const body = ui.col({ w: "full", gap: 20, px: 16, pt: 4, pb: 20 }, [
+    const body = ui.col({ w: "full", gap: 28, px: 16, pt: 8, pb: 24 }, [
       ...plan ? [
         section(plan.title, "", [
-          ...plan.limits.map(limitOf),
+          ui.col({ w: "full", gap: 16 }, plan.limits.map(limitOf)),
           ...plan.error ? [ui.text(plan.error, { size: 12, color: "status-warning", wrap: true })] : []
         ], plan.plan ? [badgeOf(plan.plan, plan.isClaude)] : [])
       ] : [],

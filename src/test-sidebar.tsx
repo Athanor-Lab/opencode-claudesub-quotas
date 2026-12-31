@@ -230,14 +230,14 @@ export function watchTimers(paceMs?: number): () => number {
 }
 
 /** Draws a card in the given width. */
-export async function draw({ context }: PretendedContext, card: () => JSX.Element, width = CONTENT_WIDTH, screenWidth = width + 4) {
+export async function draw({ context }: PretendedContext, card: () => JSX.Element, width = CONTENT_WIDTH, screenWidth = width + 4, height = 60) {
   current = context;
   const node = () => (
     <box width={width} flexDirection="column">
       {card()}
     </box>
   );
-  const screen = await testRender(node, { width: screenWidth, height: 60, consoleMode: "disabled" });
+  const screen = await testRender(node, { width: screenWidth, height, consoleMode: "disabled" });
   cleanups.push(async () => {
     await screen.dispose();
     screen.renderer.destroy();
