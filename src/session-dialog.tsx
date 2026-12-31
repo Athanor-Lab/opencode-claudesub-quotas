@@ -15,6 +15,8 @@ import type { QuotaState } from "./types.js";
 /** What OpenCode gives a large dialog, with its margins. */
 const MAX_WIDTH = 88;
 const PADDING = 2;
+/** The padding when there is room for it. */
+const WIDE_PADDING = 4;
 /** Between two columns of numbers. */
 const GAP = 4;
 /** The columns of a share, with the space before it. */
@@ -23,6 +25,8 @@ const SHARE = 7;
 const SWATCH = "\u25a0";
 /** The rows of the title and of the margins, inside and outside the dialog. */
 const AROUND = 10;
+/** The height of a terminal with room for empty rows inside the sections. */
+const TALL = 52;
 /** What changes the context of a session. */
 const CHANGES = new Set(["session.step.ended", "session.compaction.ended", "session.revert.committed", "session.model.selected"]);
 
@@ -90,7 +94,10 @@ export function SessionDialog(props: {
   });
 
   const screen = useTerminalDimensions();
-  const width = () => Math.max(30, Math.min(MAX_WIDTH, screen().width - 2) - 2 * PADDING);
+  const padding = () => (screen().width - 2 >= MAX_WIDTH ? WIDE_PADDING : PADDING);
+  const width = () => Math.max(30, Math.min(MAX_WIDTH, screen().width - 2) - 2 * padding());
+  /** The empty rows inside a section. */
+  const space = () => (screen().height >= TALL ? 1 : 0);
   const isWide = () => width() >= 60;
   const columnWidth = () => (isWide() ? Math.floor((width() - GAP) / 2) : width());
   const subtitle = () => {
@@ -127,7 +134,7 @@ export function SessionDialog(props: {
       return "\u2500".repeat(Math.max(0, texts.reduce((room, columns) => room - columns - 1, width())));
     };
     return (
-      <box flexDirection="column">
+      <box flexDirection="column" gap={space()}>
         <box flexDirection="row" gap={1}>
           <text fg={accent()}>
             <b>{section.title}</b>
@@ -136,7 +143,7 @@ export function SessionDialog(props: {
           <text fg={line()}>{rule()}</text>
           <Show when={section.note}>{(note) => <text fg={label()}>{note()}</text>}</Show>
         </box>
-        {section.children}
+        <box flexDirection="column">{section.children}</box>
       </box>
     );
   }
@@ -241,7 +248,7 @@ export function SessionDialog(props: {
     percent === null || percent >= 100 ? null : Math.min(width() - 1, Math.floor((percent / 100) * width()));
 
   return (
-    <box flexDirection="column" paddingLeft={PADDING} paddingRight={PADDING} paddingBottom={1} gap={1}>
+    <box flexDirection="column" paddingLeft={padding()} paddingRight={padding()} paddingBottom={1} gap={1}>
       <box flexDirection="column">
         <Row
           left={
@@ -268,7 +275,9 @@ export function SessionDialog(props: {
           <Show when={plan()}>
             {(known) => (
               <Section title={known().title} badge={badge()}>
-                <For each={known().limits}>{(limit) => <Limit of={limit} />}</For>
+                <box flexDirection="column" gap={space()}>
+                  <For each={known().limits}>{(limit) => <Limit of={limit} />}</For>
+                </box>
                 <Show when={known().error}>{(error) => <text fg={theme().feedback.warning.base}>{error()}</text>}</Show>
               </Section>
             )}
@@ -292,7 +301,9 @@ export function SessionDialog(props: {
           </Show>
           <Show when={details().parts.length > 0}>
             <Section title="What fills it" note="estimated by OpenCode">
-              <PartsBar />
+              <box paddingBottom={space()}>
+                <PartsBar />
+              </box>
               <Columns rows={details().parts}>
                 {(part, index) => (
                   <Row

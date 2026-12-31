@@ -29,7 +29,7 @@ function prepare(): PretendedContext {
 }
 
 /** In a terminal of the given width. OpenCode's large dialog takes 88 columns, or all of them but two. */
-async function open(context: PretendedContext, terminal = 120, fullTokens = true, limits: QuotaState | null = null) {
+async function open(context: PretendedContext, terminal = 120, fullTokens = true, limits: QuotaState | null = null, height = 60) {
   const width = Math.min(88, terminal - 2);
   const earlierOf = createEarlierReader(context.context.client.message as never);
   const drawn = await draw(
@@ -46,6 +46,7 @@ async function open(context: PretendedContext, terminal = 120, fullTokens = true
     ),
     width,
     terminal,
+    height,
   );
   const lines = async () => {
     await Bun.sleep(5);
@@ -99,14 +100,14 @@ test("each part of the context has its color, in the bar and beside its name", a
   await lines();
   const spans = screen.captureSpans().lines.map((line) => line.spans.filter((span) => span.text.trim()));
   const names = spans.find((line) => line.some((span) => span.text.includes("Messages")))!;
-  const bar = spans[spans.indexOf(names) - 1]!;
+  const bar = spans.slice(0, spans.indexOf(names)).findLast((line) => line.length > 0)!;
   const colors = names.filter((span) => span.text.startsWith("\u25a0")).map((span) => span.fg.toInts());
   expect(colors).toHaveLength(2);
   const cells = colors.map((color) =>
     bar.filter((span) => span.fg.equals(RGBA.fromInts(...color))).reduce((sum, span) => sum + Bun.stringWidth(span.text), 0),
   );
-  // 70% and 30% of 84 columns.
-  expect(cells).toEqual([59, 25]);
+  // 70% and 30% of 80 columns.
+  expect(cells).toEqual([56, 24]);
 });
 
 test("tells the week in words", async () => {
@@ -116,7 +117,7 @@ test("tells the week in words", async () => {
     [60, THEME.text.feedback.warning.base],
   ] as const) {
     const { lines, styleOf } = await open(prepare(), 120, true, limits(percent));
-    const text = (await lines()).map((line) => line.trim().replace(/ {2,}/g, "  "));
+    const text = (await lines()).map((line) => line.trim().replace(/ {2,}/g, "  ")).filter(Boolean);
     const from = text.findIndex((line) => line.startsWith("Claude plan"));
     expect(text[from]).toMatch(/^Claude plan \u2726 Ultra \u2500+$/);
     expect(text[from + 1]).toBe(`Weekly \u00b7 all models  ${percent}%`);
@@ -124,6 +125,20 @@ test("tells the week in words", async () => {
     expect(text[from + 3]).toEndWith("\u2502 33% of the time is gone");
     expect(text[from + 4]).toBe("Weekly \u00b7 Fable  0%");
     expect((await styleOf("% left"))!.fg).toEqual(color);
+  }
+});
+
+test("has empty rows inside the sections only in a tall terminal, and fits in it", async () => {
+  const context = prepare();
+  context.server.contextUsage = async () => answer();
+  for (const [height, below] of [
+    [57, ""],
+    [40, "Weekly \u00b7 all models"],
+  ] as const) {
+    const { lines } = await open(context, 120, true, limits(23), height);
+    const text = (await lines()).map((line) => line.trim());
+    expect(text[text.findIndex((line) => line.startsWith("Claude plan")) + 1]?.slice(0, 19)).toBe(below);
+    expect(text.findLast(Boolean)).toStartWith("Claude Opus 5.6");
   }
 });
 

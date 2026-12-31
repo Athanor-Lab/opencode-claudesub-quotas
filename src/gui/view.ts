@@ -180,7 +180,7 @@ export function createView(ui: Ui) {
   /** A dialog's body: the plan, the context, what fills it, and what was used. */
   function details(data: SessionDetails, now: number): UiNode {
     const section = (title: string, note: string, children: UiNode[], extra: UiNode[] = []) =>
-      ui.col({ key: title, w: "full", gap: 7 }, [
+      ui.col({ key: title, w: "full", gap: 11 }, [
         row([
           ui.text(title, { size: 13, weight: "semibold", color: "text-strong", noWrap: true }),
           ...extra,
@@ -192,7 +192,7 @@ export function createView(ui: Ui) {
     /** Two columns, read from top to bottom. */
     const columns = (rows: UiNode[]) => {
       const half = Math.ceil(rows.length / 2);
-      const column = (part: UiNode[]) => ui.col({ w: "47%", gap: 5 }, part);
+      const column = (part: UiNode[]) => ui.col({ w: "46%", gap: 8 }, part);
       return ui.row({ w: "full", justify: "between", align: "start" }, [column(rows.slice(0, half)), column(rows.slice(half))]);
     };
     const counts = (rows: Count[]) =>
@@ -204,7 +204,7 @@ export function createView(ui: Ui) {
         }),
       );
     const limitOf = ({ row: limit, label, value, left, gone, isFast }: PlanLimit) =>
-      ui.col({ key: label, w: "full", gap: 5 }, [
+      ui.col({ key: label, w: "full", gap: 7 }, [
         pair(label, value, VALUE, { ...VALUE, weight: "semibold", color: SEVERITY[limit.severity].color }),
         ...(left
           ? [
@@ -214,14 +214,14 @@ export function createView(ui: Ui) {
           : []),
       ]);
     const { context, plan } = data;
-    const body = ui.col({ w: "full", gap: 20, px: 16, pt: 4, pb: 20 }, [
+    const body = ui.col({ w: "full", gap: 28, px: 16, pt: 8, pb: 24 }, [
       ...(plan
         ? [
             section(
               plan.title,
               "",
               [
-                ...plan.limits.map(limitOf),
+                ui.col({ w: "full", gap: 16 }, plan.limits.map(limitOf)),
                 ...(plan.error ? [ui.text(plan.error, { size: 12, color: "status-warning", wrap: true })] : []),
               ],
               plan.plan ? [badgeOf(plan.plan, plan.isClaude)] : [],
