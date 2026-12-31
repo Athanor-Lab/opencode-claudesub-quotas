@@ -283,12 +283,12 @@ describe("plan", () => {
     expect(planRows[3]!.trimEnd()).toHaveLength(33);
   });
 
-  test("leaves out the bar of a single model that wasn't used", async () => {
+  test("every limit has a bar, also one that wasn't used yet", async () => {
     const model = (percent: number) => ({ ...row("Weekly \u00b7 Fable", percent), isSingleModel: true });
     const lineCount = async (...rows: QuotaRow[]) => (await (await drawPlan({ plan: null, rows })).rows()).length;
-    expect(await lineCount(model(0))).toBe(1);
+    expect(await lineCount(model(0))).toBe(2);
     expect(await lineCount(model(0.3))).toBe(2);
-    expect(await lineCount(row("5-hour limit", 0), row("Weekly \u00b7 all models", 0), model(0))).toBe(5);
+    expect(await lineCount(row("5-hour limit", 0), row("Weekly \u00b7 all models", 0), model(0))).toBe(6);
   });
 
   test("its title says how old the numbers are, after five minutes", async () => {

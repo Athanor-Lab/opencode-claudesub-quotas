@@ -84,11 +84,6 @@ export function planTitle({ name, fetchedAtMs }: QuotaState, nowMs: number): { n
   };
 }
 
-/** A limit for one model has no bar while that model isn't used. */
-export function isUnusedModel(row: QuotaRow): boolean {
-  return row.isSingleModel === true && row.percent === 0;
-}
-
 /** Clamps a value to 0-100. */
 export function clampPercent(value: number): number {
   return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : 0;

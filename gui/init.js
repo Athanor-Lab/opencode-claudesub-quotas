@@ -251,9 +251,6 @@ function planTitle({ name, fetchedAtMs }, nowMs) {
     age: ageMs > OLD_MS ? ` · ${formatSpan(ageMs)} ago` : ""
   };
 }
-function isUnusedModel(row) {
-  return row.isSingleModel === true && row.percent === 0;
-}
 function formatResetCountdown(resetsAt, nowMs) {
   const deltaMs = resetsAt === null ? NaN : new Date(resetsAt).getTime() - nowMs;
   if (!Number.isFinite(deltaMs))
@@ -462,7 +459,7 @@ function planOf(state, now) {
 function limitOf(row, now) {
   const { percent, resetsAt, amount } = row;
   const value = percent === null ? amount ? formatAmount(amount) : "" : formatPercent(percent);
-  if (percent === null || isUnusedModel(row))
+  if (percent === null)
     return { row, label: row.label, value, left: "", gone: "", isFast: false };
   const gone = goneShare(resetsAt, row.windowMs, now);
   const reset = resetsAt && `resets in ${formatResetCountdown(resetsAt, now)} (${formatResetDay(resetsAt)})`;
@@ -698,7 +695,7 @@ function planCard(state, now) {
     rows: state.rows.map((row) => ({
       label: row.label,
       value: row.percent === null ? row.amount ? formatAmount(row.amount) : "" : formatPercent(row.percent),
-      percent: isUnusedModel(row) ? null : row.percent,
+      percent: row.percent,
       pace: paceCell(row.resetsAt, row.windowMs, now, BAR_WIDTH),
       severity: row.severity,
       reset: shared || !row.resetsAt ? null : `Resets in ${formatResetCountdown(row.resetsAt, now)}`

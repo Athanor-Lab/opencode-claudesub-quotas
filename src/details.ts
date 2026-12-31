@@ -1,5 +1,5 @@
 /** What the details of a session say, in the terminal and in the desktop app. No UI here. */
-import { errorOf, errorText, formatAmount, formatPercent, formatResetCountdown, formatResetDay, formatTokens, isUnusedModel, planTitle } from "./format.js";
+import { errorOf, errorText, formatAmount, formatPercent, formatResetCountdown, formatResetDay, formatTokens, planTitle } from "./format.js";
 import { goneShare } from "./graphics.js";
 import { costOf, costText, modelKey, newTokens, sumTokens, type Prices, type SessionUsage, type Tokens } from "./session.js";
 import type { QuotaRow, QuotaState } from "./types.js";
@@ -183,7 +183,7 @@ export function planOf(state: QuotaState | null | undefined, now: number): PlanD
 function limitOf(row: QuotaRow, now: number): PlanLimit {
   const { percent, resetsAt, amount } = row;
   const value = percent === null ? (amount ? formatAmount(amount) : "") : formatPercent(percent);
-  if (percent === null || isUnusedModel(row)) return { row, label: row.label, value, left: "", gone: "", isFast: false };
+  if (percent === null) return { row, label: row.label, value, left: "", gone: "", isFast: false };
   const gone = goneShare(resetsAt, row.windowMs, now);
   const reset = resetsAt && `resets in ${formatResetCountdown(resetsAt, now)} (${formatResetDay(resetsAt)})`;
   return {
