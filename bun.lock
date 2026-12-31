@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "opencode-claudesub-quotas",
+      "name": "opencode-gauges",
       "devDependencies": {
         "@opencode/client": "2.5.1",
         "@opencode/plugin": "2.5.1",

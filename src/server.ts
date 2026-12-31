@@ -11,7 +11,7 @@ const settings = createSettings();
 
 /** Runs in the server, where OpenCode can hand out the credentials it saved. */
 export default Plugin.define({
-  id: "opencode-claudesub-quotas",
+  id: "opencode-gauges",
   async setup(context) {
     async function credentialOf(id: string): Promise<Credential | undefined> {
       const { connection } = context.integration;

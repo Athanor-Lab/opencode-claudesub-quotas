@@ -1,5 +1,5 @@
 {
-  "name": "opencode-claudesub-quotas",
+  "name": "opencode-gauges",
   "version": "0.4.0",
   "description": "See your AI plan's limits, the session's tokens and what the agents are doing, in OpenCode's terminal and desktop app",
   "keywords": [
@@ -23,10 +23,10 @@
   "author": "Alcahest (https://github.com/xAlcahest)",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Athanor-Lab/opencode-claudesub-quotas.git"
+    "url": "git+https://github.com/Athanor-Lab/opencode-gauges.git"
   },
-  "homepage": "https://github.com/Athanor-Lab/opencode-claudesub-quotas#readme",
-  "bugs": "https://github.com/Athanor-Lab/opencode-claudesub-quotas/issues",
+  "homepage": "https://github.com/Athanor-Lab/opencode-gauges#readme",
+  "bugs": "https://github.com/Athanor-Lab/opencode-gauges/issues",
   "type": "module",
   "bin": {
     "quota-panel": "./src/cli.ts"

@@ -62,7 +62,7 @@ With the Claude Agent provider, OpenCode only learns about a file once Claude ha
 
 ## In the desktop app
 
-The same three cards show at the right of OpenCode Desktop while a session is on screen. Once it is [installed](https://github.com/Athanor-Lab/opencode-claudesub-quotas#install), the app finds it and asks to enable it the first time, and again after an update changes its files. It only asks to call the plugin's server part.
+The same three cards show at the right of OpenCode Desktop while a session is on screen. Once it is [installed](https://github.com/Athanor-Lab/opencode-gauges#install), the app finds it and asks to enable it the first time, and again after an update changes its files. It only asks to call the plugin's server part.
 
 The **Limits** button in the title bar, or *Limits: show or hide the column* in the command palette, hides and shows the column. Windows narrower than 960 points leave it out.
 

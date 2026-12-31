@@ -4,7 +4,7 @@ To try your changes, clone the repository and list its folder in `~/.config/open
 
 ```json
 {
-  "plugins": ["/path/to/opencode-claudesub-quotas"]
+  "plugins": ["/path/to/opencode-gauges"]
 }
 ```
 

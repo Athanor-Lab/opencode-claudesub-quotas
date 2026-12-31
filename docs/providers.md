@@ -7,7 +7,7 @@ The card uses the sign-in you already have in OpenCode. There is nothing else to
 | Limits of a plan | Claude, ChatGPT, GitHub Copilot, SuperGrok, GLM Coding Plan (Z.ai and Zhipu), Kimi Code, MiniMax Token Plan, Mistral, Synthetic, Chutes, NanoGPT, Ollama Cloud, OpenCode Go, ClinePass, LLM Gateway DevPass, Neuralwatt |
 | Credits or points left | OpenRouter, Vercel AI Gateway, DeepSeek, Moonshot AI, SiliconFlow (China), Novita AI, Venice AI, Poe, Cloudflare AI Gateway, Hugging Face, StepFun, Helicone, Eden AI, AI/ML API, Kilo Gateway, Ofox, ai&, abliteration.ai, AbliteratedLLM, Hopper, Kenari, Kunavo, Pareto Inference, PrimaLabs, and Chutes or NanoGPT without a plan |
 
-**Only Claude was checked with a real account.** The others are untested: they refused a false key as expected and read the example answers in the tests, but nobody has seen their real numbers yet. If one is wrong or missing, [open an issue](https://github.com/Athanor-Lab/opencode-claudesub-quotas/issues) with the provider's name and what it shows, without your key.
+**Only Claude was checked with a real account.** The others are untested: they refused a false key as expected and read the example answers in the tests, but nobody has seen their real numbers yet. If one is wrong or missing, [open an issue](https://github.com/Athanor-Lab/opencode-gauges/issues) with the provider's name and what it shows, without your key.
 
 ChatGPT and SuperGrok need the sign-in with the subscription, not an API key.
 
@@ -22,7 +22,7 @@ Left out on purpose:
 
 ## How the limits are read
 
-The server part asks OpenCode for the saved credential and sends it only to that provider, over HTTPS. The sidebar receives names, percentages and amounts, never the credential. The last known limits are kept in `~/.cache/opencode-claudesub-quotas`, without keys.
+The server part asks OpenCode for the saved credential and sends it only to that provider, over HTTPS. The sidebar receives names, percentages and amounts, never the credential. The last known limits are kept in `~/.cache/opencode-gauges`, without keys.
 
 Limits are fetched when you open a session, when you change provider and after every prompt. All the open windows share the same request.
 

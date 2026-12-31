@@ -191,7 +191,7 @@ async function start(
     Server: {
       RequestAsync: async (_: string, path: string) => ({ ok: true, status: 200, json: get(path) }),
       RpcAsync: async (rpc: string, method: string, input: any) => {
-        expect(rpc).toBe("opencode-claudesub-quotas");
+        expect(rpc).toBe("opencode-gauges");
         if (method === "limits") asked.push(input);
         if (options.serverPart === false) return { ok: false, status: 404 };
         if (method === "settings") Object.assign(settings, input);
@@ -323,7 +323,7 @@ describe("the column", () => {
     await app.toggleTokens();
     expect(app.settings).toEqual({ fullTokens: true });
     expect(total()).toBe("24,600");
-    await app.emit("rpc.opencode-claudesub-quotas.settings", { fullTokens: false });
+    await app.emit("rpc.opencode-gauges.settings", { fullTokens: false });
     expect(total()).toBe("25K");
   });
 

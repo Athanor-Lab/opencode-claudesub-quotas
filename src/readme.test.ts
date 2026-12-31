@@ -5,7 +5,7 @@ import { join } from "node:path";
 const ROOT = join(import.meta.dir, "..");
 const read = (file: string) => Bun.file(join(ROOT, file)).text();
 /** Catalogs show the README away from the repository, so its links are whole. */
-const OWN = /https:\/\/(?:github\.com\/Athanor-Lab\/opencode-claudesub-quotas\/blob|raw\.githubusercontent\.com\/Athanor-Lab\/opencode-claudesub-quotas)\/master\/([^)"#\s]+)(?:#([\w-]+))?/g;
+const OWN = /https:\/\/(?:github\.com\/Athanor-Lab\/opencode-gauges\/blob|raw\.githubusercontent\.com\/Athanor-Lab\/opencode-gauges)\/master\/([^)"#\s]+)(?:#([\w-]+))?/g;
 
 test("the preview's rows are all as wide as the cards", async () => {
   const text = await read("docs/cards.md");
