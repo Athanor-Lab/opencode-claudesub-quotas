@@ -1,5 +1,6 @@
 import type { OpenCodeEvent } from "@opencode/client";
 import { createActivityTracker, createReplyWatcher, hasFailed } from "../activity.js";
+import type { ContextUsage } from "../details.js";
 import type { LimitsOutput, PricesOutput, SettingsInput } from "../rpc.js";
 import { MAX_REPLIES } from "../graphics.js";
 import { PAGE_SIZE as PAGE, readEarlierUsage, splitByModel, type ModelUsage } from "../models.js";
@@ -86,6 +87,8 @@ export function createStore(host: StoreHost) {
   const earlier = new Map<string, { lastKey: string; usage: ModelUsage[] }>();
   /** By integration. Null is a provider that has no limits to show. */
   const limits = new Map<string, QuotaState | null>();
+  /** What fills the context of the session in the details. Null when OpenCode can't tell. */
+  let context: { id: string; usage: ContextUsage | null } | undefined;
   let prices: Prices = new Map();
   let askedPrices = false;
   let settings = DEFAULT_SETTINGS;
@@ -230,6 +233,17 @@ export function createStore(host: StoreHost) {
       if (++failures < PATIENCE) return host.later(RETRY_S, () => void refreshLimits(id, maxAgeMs, directory));
       limits.set(id, { ...(limits.get(id) ?? EMPTY), error: "no_server" });
     }
+    host.changed();
+  }
+
+  /** Asks what fills the context of the session on screen. Only the details need it. */
+  async function loadContext(): Promise<void> {
+    const id = routed;
+    if (!id) return;
+    const answer = await host.api.get<{ data: ContextUsage }>(`/api/experimental/session/${id}/context/usage?topItems=1`);
+    if (routed !== id) return;
+    // What is on screen is better than nothing.
+    if (answer?.data || context?.id !== id) context = { id, usage: answer?.data ?? null };
     host.changed();
   }
 
@@ -424,6 +438,9 @@ export function createStore(host: StoreHost) {
     prices: () => prices,
     fullTokens: () => settings.fullTokens,
     toggleFullTokens: () => syncSettings({ fullTokens: !settings.fullTokens }),
+    loadContext,
+    /** Undefined until OpenCode answers. */
+    context: () => (context && context.id === routed ? context.usage : undefined),
     limits: () => {
       const provider = routed ? providerOf(routed) : undefined;
       return provider ? (limits.get(provider) ?? null) : null;

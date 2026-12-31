@@ -30,7 +30,7 @@ import {
 } from "./graphics.js";
 import { planStyle, plasmaColor, type RGB } from "./plasma.js";
 import { createEarlierReader } from "./models-reader.js";
-import { splitByModel } from "./models.js";
+import { createSessionUsage, type EarlierReader } from "./session-usage.js";
 import { costOf, costText, countOtherModels, newTokens, sumTokens, type Prices } from "./session.js";
 import type { QuotaRow, QuotaState } from "./types.js";
 
@@ -40,16 +40,27 @@ export const WIDTH = 33;
 const RECENT_MS = 10 * 60_000;
 const PLASMA_FRAME_MS = 100;
 
-export function Card(props: { title: string; children: JSX.Element }) {
+export function Card(props: { title: string; children: JSX.Element; onOpen?: () => void }) {
   const context = usePlugin();
+  const [isHovered, setHovered] = createSignal(false);
+  const isLit = () => props.onOpen !== undefined && isHovered();
   // The theme's border color is too close to the sidebar background.
-  const borderColor = () => mix(context.theme.text.muted, context.theme.text.base, 0.35);
+  const borderColor = () => mix(context.theme.text.muted, context.theme.text.base, isLit() ? 1 : 0.35);
+  function open(): void {
+    // Selecting text doesn't open it.
+    if (!context.renderer.getSelection()?.getSelectedText()) props.onOpen?.();
+  }
   return (
     <box
       border
       borderStyle="rounded"
       borderColor={borderColor()}
       title={` ${props.title} `}
+      bottomTitle={isLit() ? " click for details " : ""}
+      bottomTitleAlignment="right"
+      onMouseOver={() => setHovered(true)}
+      onMouseOut={() => setHovered(false)}
+      onMouseUp={open}
       width={WIDTH + 4}
       flexDirection="column"
       paddingLeft={1}
@@ -79,25 +90,26 @@ function fitLeft(left: string, right: string, width: number): string {
 }
 
 /** A pill that fills from green to yellow to red, with a mark on one cell. Both ends stay round at any percentage. */
-function LimitBar(props: { percent: number; pace: number | null }) {
+export function LimitBar(props: { percent: number; pace: number | null; width?: number }) {
   const context = usePlugin();
+  const width = () => props.width ?? WIDTH;
   const track = () => mix(context.theme.background.raised.max, context.theme.text.muted, 0.12);
   const colors = createMemo(() => {
     const { success, warning, error } = context.theme.text.feedback;
-    return Array.from({ length: WIDTH }, (_, cell) => {
-      const position = (cell / (WIDTH - 1)) * 2;
+    return Array.from({ length: width() }, (_, cell) => {
+      const position = (cell / (width() - 1)) * 2;
       return position < 1 ? mix(success.base, warning.base, position) : mix(warning.base, error.base, position - 1);
     });
   });
   const cells = createMemo(() => {
     const rounded = context.options["rounded"] !== false;
-    return barCells(props.percent, WIDTH).map((text, index) => {
+    return barCells(props.percent, width()).map((text, index) => {
       const color = colors()[index]!;
       if (rounded && index === 0) return { text: ROUND_START, fg: text === EMPTY ? track() : color };
       if (index === props.pace) {
         return { text: PACE, fg: context.theme.text.base, bg: text === EMPTY ? track() : color };
       }
-      if (rounded && index === WIDTH - 1) return { text: ROUND_END, fg: text === FULL ? color : track() };
+      if (rounded && index === width() - 1) return { text: ROUND_END, fg: text === FULL ? color : track() };
       return { text, fg: text === EMPTY ? context.theme.text.muted : color, bg: track() };
     });
   });
@@ -115,7 +127,7 @@ export function labelColor(theme: ResolvedTheme): RGBA {
   return mix(theme.text.muted, theme.text.base, 0.25);
 }
 
-function mix(from: RGBA, to: RGBA, amount: number): RGBA {
+export function mix(from: RGBA, to: RGBA, amount: number): RGBA {
   const [start, end] = [from.toInts(), to.toInts()];
   const channel = (index: 0 | 1 | 2) => Math.round(start[index] + (end[index] - start[index]) * amount);
   return RGBA.fromInts(channel(0), channel(1), channel(2));
@@ -249,40 +261,29 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
   );
 }
 
-export function SessionCard(props: { sessionID: string; prices: Prices; fullTokens: boolean }) {
+export function SessionCard(props: {
+  sessionID: string;
+  prices: Prices;
+  fullTokens: boolean;
+  /** Shared with the details, so the replies are read once. */
+  earlierOf?: EarlierReader;
+  onOpen?: () => void;
+}) {
   const context = usePlugin();
   const data = context.data;
+  const { modelName, usageOf } = createSessionUsage(props.earlierOf ?? createEarlierReader(context.client.message));
 
   const model = createMemo(() => {
     const ref = data.session.get(props.sessionID)?.model;
-    return ref && { name: modelName(ref), effort: ref.variant };
+    // "default" is the model's own effort: there is nothing to say about it.
+    return ref && { name: modelName(ref), effort: ref.variant === "default" ? undefined : ref.variant };
   });
 
   /** The effort's dots and its name. */
   const effort = (name = ""): [string, string] => [effortDots(name) ?? "", name && ` ${name}`];
 
-  function modelName(ref: { id: string; providerID: string }) {
-    const models = data.location.model.list(context.location) ?? [];
-    return models.find((item) => item.id === ref.id && item.providerID === ref.providerID)?.name ?? ref.id;
-  }
-
   const subagents = createMemo(() => descendants(data.session, props.sessionID));
-  const earlierOf = createEarlierReader(context.client.message);
-  /** The model that wrote the last reply. The session's own is the one chosen for the next. */
-  const lastModel = (id: string) =>
-    data.session.message.list(id).findLast((message) => message.type === "assistant")?.model ??
-    data.session.get(id)?.model;
-  const usage = createMemo(() =>
-    [props.sessionID, ...subagents()].flatMap((id) => {
-      const session = data.session.get(id);
-      if (!session) return [];
-      const last = lastModel(id);
-      return splitByModel(session, last, last ? earlierOf(session, last) : []).map((used) => ({
-        ...used,
-        modelName: used.model ? modelName(used.model) : "",
-      }));
-    }),
-  );
+  const usage = createMemo(() => [props.sessionID, ...subagents()].flatMap(usageOf));
   /** " +1" when the subagents used another model. */
   const otherModels = createMemo(() => {
     const infos = subagents().flatMap((id) => data.session.get(id) ?? []);
@@ -315,7 +316,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices; fullToke
   });
 
   return (
-    <Card title="Session">
+    <Card title="Session" onOpen={props.onOpen}>
       <Show when={model()}>
         {(current) => (
           <Row

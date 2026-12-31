@@ -74,7 +74,10 @@ export function createContext(options: Record<string, unknown> = {}) {
     asked: [] as Array<{ id: string; maxAgeMs: number | null }>,
     settings: { fullTokens: false } as Settings,
     isBroken: false,
+    /** What fills a session's context. An older OpenCode can't tell. */
+    contextUsage: async (_input: { sessionID: string }): Promise<object> => Promise.reject(new Error("HTTP 404")),
   };
+  const dialogs: Array<() => JSX.Element> = [];
 
   /** Messages of a session as the server has them, when OpenCode didn't load them all. */
   const stored: Record<string, SessionMessageInfo[]> = {};
@@ -121,11 +124,15 @@ export function createContext(options: Record<string, unknown> = {}) {
       toast: { show: (toast: (typeof toasts)[number]) => toasts.push(toast) },
       dialog: {
         select: async (_options: { options: Array<{ title: string; value: number }> }): Promise<unknown> => undefined,
+        show: (render: () => JSX.Element) => void dialogs.push(render),
+        set: () => {},
+        clear: () => void dialogs.pop(),
       },
       slot: ({ append, prepend, render }: { append?: string; prepend?: string; render: (typeof slots)[string] }) =>
         (slots[(append ?? prepend)!] = render),
     },
     client: {
+      experimental: { session: { contextUsage: (input: { sessionID: string }) => server.contextUsage(input) } },
       message: {
         list: async (input: { sessionID: string; cursor?: string }) => {
           reads.push(`list ${input.sessionID}`);
@@ -186,6 +193,7 @@ export function createContext(options: Record<string, unknown> = {}) {
     listeners,
     opened,
     toasts,
+    dialogs,
     slots,
     commands,
     server,
@@ -221,14 +229,14 @@ export function watchTimers(paceMs?: number): () => number {
 }
 
 /** Draws a card in the given width. */
-export async function draw({ context }: PretendedContext, card: () => JSX.Element, width = CONTENT_WIDTH) {
+export async function draw({ context }: PretendedContext, card: () => JSX.Element, width = CONTENT_WIDTH, screenWidth = width + 4) {
   current = context;
   const node = () => (
     <box width={width} flexDirection="column">
       {card()}
     </box>
   );
-  const screen = await testRender(node, { width: width + 4, height: 60, consoleMode: "disabled" });
+  const screen = await testRender(node, { width: screenWidth, height: 60, consoleMode: "disabled" });
   cleanups.push(async () => {
     await screen.dispose();
     screen.renderer.destroy();

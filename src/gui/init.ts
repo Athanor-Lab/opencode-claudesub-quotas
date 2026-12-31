@@ -4,13 +4,17 @@
  */
 import { RPC_ID, SETTINGS_EVENT } from "../types.js";
 import type { Task, Ui, WindowContext } from "./host.js";
-import { activityLines, clockKey, planCard, sessionCard } from "./model.js";
+import { activityLines, clockKey, planCard, sessionCard, sessionDetails } from "./model.js";
 import { createStore, type ModelRef } from "./store.js";
 import { createView } from "./view.js";
 
 const TICK_S = 1;
 /** Narrower windows keep their room for the conversation. */
 const MIN_WINDOW = 960;
+/** The dialog with everything about the session. */
+const DETAILS = "session";
+/** What changes the context of a session. */
+const CHANGES = new Set(["session.step.ended", "session.compaction.ended", "session.revert.committed", "session.model.selected"]);
 
 declare const module: { exports: unknown };
 declare const task: Task;
@@ -26,7 +30,8 @@ module.exports = plugin.defineWindow((ctx) => {
   const tabs = ctx.GetService("Tabs");
   const hidden = ctx.GetService("Store").Value("column-hidden", false);
   const changed = ctx.CreateSignal();
-  const column = createView(ui);
+  const dialog = ctx.GetService("Dialog");
+  const { column, details } = createView(ui);
   /** Whether the window has room for the column, as last drawn. */
   let roomy = true;
 
@@ -61,7 +66,11 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   for (const prefix of ["session.", SETTINGS_EVENT])
-    server.OnEvent(prefix).Connect((event) => store.handle(event.type, event.data));
+    server.OnEvent(prefix).Connect((event) => {
+      store.handle(event.type, event.data);
+      const { sessionID } = event.data as { sessionID?: string };
+      if (CHANGES.has(event.type) && sessionID === store.routed() && dialog.IsOpen(DETAILS)) void store.loadContext();
+    });
   server.Connected.Connect((up) => {
     if (up) follow();
   });
@@ -106,6 +115,23 @@ module.exports = plugin.defineWindow((ctx) => {
     run: () => void store.toggleFullTokens(),
   });
 
+  function showDetails(): void {
+    if (!sessionOnScreen()) return;
+    void store.loadContext();
+    dialog.Open(DETAILS);
+  }
+  ctx.AddCommand({ id: "session", title: "Limits: show the session's details", group: "Limits", run: showDetails });
+  ctx.AddDialog({
+    id: DETAILS,
+    title: "Session",
+    size: "tall",
+    render: (view) =>
+      view.Memo("details", `${store.routed()}:${changed.Version()}`, () => {
+        const data = sessionDetails(store, modelName);
+        return data ? details(data) : ui.col({});
+      }),
+  });
+
   ctx.AddSlot({
     id: "column",
     at: "window.right",
@@ -127,6 +153,7 @@ module.exports = plugin.defineWindow((ctx) => {
             plan: limits ? planCard(limits, now) : null,
           },
           (sessionID) => tabs.Open({ sessionId: sessionID, ...(shown.server ? { server: shown.server } : {}) }),
+          showDetails,
         );
       });
     },
