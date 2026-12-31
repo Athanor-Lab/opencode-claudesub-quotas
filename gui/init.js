@@ -1,6 +1,6 @@
 // Built from src/gui by `bun run build:gui`. Don't edit.
 // src/types.ts
-var RPC_ID = "opencode-claudesub-quotas";
+var RPC_ID = "opencode-gauges";
 var CLAUDE_ID = "claude-agent";
 var SETTINGS_EVENT = `rpc.${RPC_ID}.settings`;
 var DEFAULT_SETTINGS = { fullTokens: false };
@@ -192,11 +192,13 @@ function group(digits) {
 function formatTokens(value, isFull) {
   if (isFull || value < 1000)
     return formatNumber(value);
-  const thousands = Math.round(value / 1000);
-  if (thousands < 1000)
-    return `${thousands}K`;
-  const tenths = Math.round(value / 1e5);
-  return tenths < 1000 ? `${(tenths / 10).toFixed(1)}M` : `${Math.round(value / 1e6)}M`;
+  if (value < 9950)
+    return `${(Math.round(value / 100) / 10).toFixed(1)}K`;
+  if (value < 999500)
+    return `${Math.round(value / 1000)}K`;
+  if (value < 99950000)
+    return `${(Math.round(value / 1e5) / 10).toFixed(1)}M`;
+  return `${Math.round(value / 1e6)}M`;
 }
 function formatDollars(value) {
   return `$${formatCents(value)}`;
@@ -327,7 +329,7 @@ function costOf(sessions, prices) {
     estimated = true;
     dollars += used.input * price.input + used.output * price.output + used.cacheWrite * cacheWritePrice(session.model, price) + used.cacheRead * price.cacheRead;
   }
-  return unknown > 0 && known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
+  return known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
 }
 function cacheWritePrice(model, price) {
   return model?.providerID === CLAUDE_ID ? 2 * price.input : price.cacheWrite;
@@ -338,6 +340,21 @@ function costText({ dollars, estimated, isPartial }) {
 function priceKey(modelName) {
   const name = modelName.toLowerCase().replace(/^claude\s+/, "");
   return `claude-${name.replace(/[\s.]+/g, "-")}`;
+}
+
+// src/graphics.ts
+var MAX_REPLIES = 33;
+var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+function paceCell(resetsAt, windowMs, nowMs, width) {
+  const leftMs = resetsAt === null || !windowMs ? NaN : new Date(resetsAt).getTime() - nowMs;
+  if (!Number.isFinite(leftMs))
+    return null;
+  const gone = Math.max(0, Math.min(1, 1 - leftMs / windowMs));
+  return Math.max(1, Math.min(width - 2, Math.floor(gone * width)));
+}
+function effortDots(effort) {
+  const level = EFFORTS.indexOf(effort) + 1;
+  return level === 0 ? null : "●".repeat(level) + "○".repeat(EFFORTS.length - level);
 }
 
 // src/round.ts
@@ -358,6 +375,7 @@ var MAX_TOOLS = 3;
 var SPEED_SLOTS = 18;
 var PATH_CHARS = 30;
 var RECENT_MS = 10 * 60000;
+var BAR_WIDTH = 249;
 function effortOf(model) {
   return model?.variant && model.variant !== "default" ? model.variant : null;
 }
@@ -512,6 +530,7 @@ function planCard(state, now) {
       label: row.label,
       value: row.percent === null ? row.amount ? formatAmount(row.amount) : "" : formatPercent(row.percent),
       percent: isUnusedModel(row) ? null : row.percent,
+      pace: paceCell(row.resetsAt, row.windowMs, now, BAR_WIDTH),
       severity: row.severity,
       reset: shared || !row.resetsAt ? null : `Resets in ${formatResetCountdown(row.resetsAt, now)}`
     })),
@@ -524,7 +543,7 @@ function clockKey(state, now) {
   if (!state)
     return "";
   const card = planCard(state, now);
-  return [card.age, card.error, card.reset?.left, ...card.rows.map((row) => row.reset)].join("|");
+  return [card.age, card.error, card.reset?.left, ...card.rows.flatMap((row) => [row.reset, row.pace])].join("|");
 }
 
 // src/models.ts
@@ -578,7 +597,6 @@ var STARTUP_MAX_AGE_MS = 5 * 60000;
 var REPLY_MIN_AGE_MS = 15000;
 var PATIENCE = 3;
 var RETRY_S = 5;
-var MAX_REPLIES = 34;
 var MAX_ROUND_PAGES = 15;
 var EMPTY = { name: "Limits", rows: [], plan: null, fetchedAtMs: null, error: null };
 function createStore(host) {
@@ -923,13 +941,6 @@ function createStore(host) {
   };
 }
 
-// src/graphics.ts
-var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-function effortDots(effort) {
-  const level = EFFORTS.indexOf(effort) + 1;
-  return level === 0 ? null : "●".repeat(level) + "○".repeat(EFFORTS.length - level);
-}
-
 // src/plasma.ts
 var DARK = [20, 20, 19];
 var LIGHT = [250, 249, 245];
@@ -955,13 +966,17 @@ function planStyle(plan, mode) {
 }
 
 // src/gui/view.ts
-var COLUMN_WIDTH = 280;
-var CARD = { fill: "bg-base", border: "border-weak", radius: 10, pad: 12, gap: 8 };
+var PAD = 12;
+var MARGIN = 7;
+var COLUMN_WIDTH = BAR_WIDTH + 2 * PAD + MARGIN;
+var CARD = { fill: "bg-base", border: "border-weak", radius: 10, pad: PAD, gap: 8 };
 var LABEL = { size: 12, color: "text-weak", noWrap: true };
 var VALUE = { size: 12, color: "text-base", tabular: true, noWrap: true };
 var HINT = { size: 11, color: "text-weaker", tabular: true, noWrap: true };
 var ASIDE = { ...VALUE, color: "text-weaker" };
 var FILL = { grow: 1, shrink: true, minW: 0, truncate: true };
+var BAR_HEIGHT = 6;
+var PACE_MARK = { w: 2, h: BAR_HEIGHT + 4, radius: 1, fill: "text-strong" };
 var SEVERITY = {
   normal: { tone: "success", color: "text-strong" },
   warning: { tone: "warning", color: "status-warning" },
@@ -1067,14 +1082,17 @@ function createView(ui) {
       ...data.rows.map((item) => ui.col({ key: item.label, w: "full", gap: 4 }, [
         pair(item.label, item.value, LABEL, { ...VALUE, weight: "semibold", color: SEVERITY[item.severity].color }),
         ...item.percent === null ? [] : [
-          ui.progressBar({
-            w: "full",
-            value: item.percent,
-            max: 100,
-            height: 6,
-            tone: SEVERITY[item.severity].tone,
-            label: item.label
-          })
+          ui.box({ w: BAR_WIDTH, h: BAR_HEIGHT }, [
+            ui.progressBar({
+              w: BAR_WIDTH,
+              value: item.percent,
+              max: 100,
+              height: BAR_HEIGHT,
+              tone: SEVERITY[item.severity].tone,
+              label: item.label
+            }),
+            ...item.pace === null ? [] : [ui.col({ ...PACE_MARK, pin: { left: item.pace, top: -2 } })]
+          ])
         ],
         ...item.reset ? [ui.text(item.reset, HINT)] : []
       ])),
@@ -1093,7 +1111,7 @@ function createView(ui) {
       ] : [],
       ...cards.plan ? [planCard(cards.plan)] : []
     ];
-    return ui.col({ w: COLUMN_WIDTH, h: "full", pr: 7, pb: 7 }, [
+    return ui.col({ w: COLUMN_WIDTH, h: "full", pr: MARGIN, pb: MARGIN }, [
       ui.col({ w: "full", h: "full", gap: 8, scrollY: true }, content)
     ]);
   };

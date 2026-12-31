@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DEFAULT_SETTINGS, type Settings } from "./types.js";
 
-const SETTINGS_FILE = join(homedir(), ".local", "state", "opencode-claudesub-quotas", "settings.json");
+const SETTINGS_FILE = join(homedir(), ".local", "state", "opencode-gauges", "settings.json");
 
 /** The settings that hold in every window, also in the desktop app. */
 export function createSettings(file = SETTINGS_FILE) {

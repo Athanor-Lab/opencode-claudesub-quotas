@@ -203,13 +203,13 @@ afterEach(async () => {
   for (const clean of cleanups.splice(0)) await clean();
 });
 
-/** Tells how many timers with a certain pace are going, from now to the end of the test. */
-export function watchTimers(paceMs: number): () => number {
+/** Tells how many timers are going, of one pace or of any, from now to the end of the test. */
+export function watchTimers(paceMs?: number): () => number {
   const going = new Set<unknown>();
   const { setInterval, clearInterval } = globalThis;
   globalThis.setInterval = ((run: () => void, ms: number) => {
     const timer = setInterval(run, ms);
-    if (ms === paceMs) going.add(timer);
+    if (paceMs === undefined || ms === paceMs) going.add(timer);
     return timer;
   }) as typeof globalThis.setInterval;
   globalThis.clearInterval = ((timer: Timer) => {

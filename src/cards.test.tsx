@@ -49,6 +49,15 @@ describe("Session", () => {
     expect((await rows())[0]).toEndWith("\u25cf\u25cf\u25cf\u25cb\u25cb high");
   });
 
+  test("has no cost before the first token", async () => {
+    const context = createContext();
+    context.addSession({ id: "main" });
+    const { rows } = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} fullTokens={false} />);
+    expect((await rows()).join("\n")).not.toContain("$");
+    context.setStore("info", "main", "tokens", tokens(500_000));
+    expect((await rows()).at(-1)).toMatch(/^\$ list price +\u2248 \$2\.00$/);
+  });
+
   test("writes all the digits when asked", async () => {
     const context = createContext();
     context.addSession({ id: "main", tokens: tokens(524_454, 0, 0, 18_751_654) });
@@ -74,7 +83,7 @@ describe("Session", () => {
     };
     expect(await inputOf("agent")).toBe("230");
     expect(await inputOf("helper")).toBe("30");
-    expect(await inputOf("main")).toBe("1K");
+    expect(await inputOf("main")).toBe("1.2K");
   });
 
   test("a subagent without a price doesn't hide the cost of the others", async () => {
@@ -185,13 +194,17 @@ const LONG_NAMES = [
 test.each(LONG_NAMES)("a long name stays on its row: %s", async (name) => {
   const context = createContext();
   context.setStore("models", [{ id: "opus", providerID: "claude-agent", name }]);
-  context.addSession({ id: "main", model: { id: "opus", providerID: "claude-agent", variant: "xhigh" } });
+  context.addSession({
+    id: "main",
+    model: { id: "opus", providerID: "claude-agent", variant: "xhigh" },
+    tokens: tokens(1),
+  });
   const session = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} fullTokens={false} />);
   expect((await session.rows())[0]).toMatch(/\u2026 +\u25cf\u25cf\u25cf\u25cf\u25cb xhigh$/);
-  expect(await session.rows()).toHaveLength(7);
+  expect(await session.rows()).toHaveLength(6);
   context.setStore("info", "main", "model", { id: "opus", providerID: "claude-agent", variant: undefined });
   expect((await session.rows())[0]).toMatch(/\u2026 *$/);
-  expect(await session.rows()).toHaveLength(7);
+  expect(await session.rows()).toHaveLength(6);
 
   const at = [after(2 * HOUR), after(150 * HOUR)] as const;
   const money = { ...row(name, 0), percent: null, amount: { value: 1234.5, unit: "points" } };

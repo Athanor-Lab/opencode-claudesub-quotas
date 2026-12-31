@@ -16,7 +16,18 @@ import {
   isUnusedModel,
   planTitle,
 } from "./format.js";
-import { barCells, EMPTY, effortDots, FULL, PACE, paceCell, ROUND_END, ROUND_START, sparkline } from "./graphics.js";
+import {
+  barCells,
+  EMPTY,
+  effortDots,
+  FULL,
+  MAX_REPLIES,
+  PACE,
+  paceCell,
+  ROUND_END,
+  ROUND_START,
+  sparkline,
+} from "./graphics.js";
 import { planStyle, plasmaColor, type RGB } from "./plasma.js";
 import { createEarlierReader } from "./models-reader.js";
 import { splitByModel } from "./models.js";
@@ -110,19 +121,24 @@ function mix(from: RGBA, to: RGBA, amount: number): RGBA {
   return RGBA.fromInts(channel(0), channel(1), channel(2));
 }
 
-export const rgb = (color: RGBA) => color.toInts().slice(0, 3) as unknown as RGB;
-
-/** Letters that change color. They stop while the terminal isn't in front, or without `animate`. */
-export function FlowingText(props: { text: string; palette: readonly RGB[]; bold?: boolean }) {
+/** The plan's name in Anthropic's colors, or the theme's for other providers. They flow while the terminal has focus. */
+function PlanName(props: { plan: string; isClaude: boolean }) {
   const context = usePlugin();
   const [time, setTime] = createSignal(Date.now());
+  const style = createMemo(() => {
+    if (props.isClaude) return planStyle(props.plan, context.themeMode);
+    const rgb = (color: RGBA) => color.toInts().slice(0, 3) as unknown as RGB;
+    const accent = rgb(context.theme.hue.accent[500]);
+    return { symbol: "\u25c6", palette: [accent, accent, rgb(context.theme.text.base)] };
+  });
+
   const [focused, setFocused] = createSignal(true);
   const onFocus = () => setFocused(true);
   const onBlur = () => setFocused(false);
   context.renderer.on("focus", onFocus);
   context.renderer.on("blur", onBlur);
   createEffect(() => {
-    if (!focused() || context.options["animate"] === false || props.palette.length < 2) return;
+    if (!focused() || context.options["animate"] === false || style().palette.length < 2) return;
     const timer = setInterval(() => setTime(Date.now()), PLASMA_FRAME_MS);
     onCleanup(() => clearInterval(timer));
   });
@@ -130,26 +146,18 @@ export function FlowingText(props: { text: string; palette: readonly RGB[]; bold
     context.renderer.off("focus", onFocus);
     context.renderer.off("blur", onBlur);
   });
-  const letters = () => (
-    <For each={[...props.text]}>
-      {(letter, index) => (
-        <span style={{ fg: RGBA.fromInts(...plasmaColor(props.palette, index(), time())) }}>{letter}</span>
-      )}
-    </For>
+
+  return (
+    <text>
+      <b>
+        <For each={[...`${style().symbol} ${props.plan}`]}>
+          {(letter, index) => (
+            <span style={{ fg: RGBA.fromInts(...plasmaColor(style().palette, index(), time())) }}>{letter}</span>
+          )}
+        </For>
+      </b>
+    </text>
   );
-  return <text>{props.bold ? <b>{letters()}</b> : letters()}</text>;
-}
-
-/** The plan's name in Anthropic's colors, or the theme's for other providers. They flow while the terminal has focus. */
-function PlanName(props: { plan: string; isClaude: boolean }) {
-  const context = usePlugin();
-  const style = createMemo(() => {
-    if (props.isClaude) return planStyle(props.plan, context.themeMode);
-    const accent = rgb(context.theme.hue.accent[500]);
-    return { symbol: "\u25c6", palette: [accent, accent, rgb(context.theme.text.base)] };
-  });
-
-  return <FlowingText text={`${style().symbol} ${props.plan}`} palette={style().palette} bold />;
 }
 
 /** Leaves room for "Plan" and the symbol. */
@@ -290,7 +298,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices; fullToke
       .flatMap((message) =>
         message.type === "assistant" && message.tokens ? [message.tokens.output + message.tokens.reasoning] : [],
       )
-      .slice(-WIDTH),
+      .slice(-MAX_REPLIES),
   );
 
   const lines = createMemo(() => {
@@ -352,7 +360,7 @@ export function SessionCard(props: { sessionID: string; prices: Prices; fullToke
         )}
       </Show>
       <Show when={replies().length > 1}>
-        <text fg={context.theme.hue.accent[500]}>{sparkline(replies(), WIDTH)}</text>
+        <text fg={context.theme.hue.accent[500]}>{sparkline(replies(), MAX_REPLIES)}</text>
         <Row
           left={<text fg={labelColor(context.theme)}>output per reply</text>}
           right={

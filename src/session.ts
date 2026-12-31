@@ -77,7 +77,7 @@ export interface Cost {
 
 /**
  * Adds up what the sessions cost. OpenCode reports 0 on a Claude plan, so those
- * are estimated from list prices. Returns null when no price is known.
+ * are estimated from list prices. Returns null when no price is known, or nothing was used.
  */
 export function costOf(sessions: readonly SessionUsage[], prices: Prices): Cost | null {
   let dollars = 0;
@@ -105,12 +105,17 @@ export function costOf(sessions: readonly SessionUsage[], prices: Prices): Cost 
       used.cacheWrite * cacheWritePrice(session.model, price) +
       used.cacheRead * price.cacheRead;
   }
-  return unknown > 0 && known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
+  return known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
 }
 
 /**
- * Claude Code keeps its cache for an hour, and Anthropic's price for that is twice the input.
- * The price list only has the one for five minutes. OpenCode doesn't tell them apart.
+ * What Claude Code caches for OpenCode is kept for an hour, and Anthropic's price for that is
+ * twice the input. The price list only has the one for five minutes.
+ *
+ * OpenCode doesn't tell the two apart, so this was checked on 2026-12-29 in Claude Code's own
+ * records (`cache_creation` in ~/.claude/projects, version 2.1.358): 4,579 replies to OpenCode
+ * wrote 55,635,180 tokens for an hour and none for five minutes, 3,011 of them in subagents.
+ * Claude Code's own subagents do use five minutes, but OpenCode opens a session for each of its.
  */
 function cacheWritePrice(model: ModelRef | undefined, price: Totals): number {
   return model?.providerID === CLAUDE_ID ? 2 * price.input : price.cacheWrite;

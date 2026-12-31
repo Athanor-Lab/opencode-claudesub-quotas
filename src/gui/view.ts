@@ -3,11 +3,14 @@ import { effortDots } from "../graphics.js";
 import { planStyle } from "../plasma.js";
 import type { Severity } from "../types.js";
 import type { Ui, UiNode, UiProps } from "./host.js";
-import type { Line, PlanCard, SessionCard } from "./model.js";
+import { BAR_WIDTH, type Line, type PlanCard, type SessionCard } from "./model.js";
 
-export const COLUMN_WIDTH = 280;
+/** Around a card's content, and at the right of the column. */
+const PAD = 12;
+const MARGIN = 7;
+export const COLUMN_WIDTH = BAR_WIDTH + 2 * PAD + MARGIN;
 
-const CARD: UiProps = { fill: "bg-base", border: "border-weak", radius: 10, pad: 12, gap: 8 };
+const CARD: UiProps = { fill: "bg-base", border: "border-weak", radius: 10, pad: PAD, gap: 8 };
 const LABEL: UiProps = { size: 12, color: "text-weak", noWrap: true };
 const VALUE: UiProps = { size: 12, color: "text-base", tabular: true, noWrap: true };
 const HINT: UiProps = { size: 11, color: "text-weaker", tabular: true, noWrap: true };
@@ -15,6 +18,10 @@ const HINT: UiProps = { size: 11, color: "text-weaker", tabular: true, noWrap: t
 const ASIDE: UiProps = { ...VALUE, color: "text-weaker" };
 /** Text that takes the room left in a row and ends with an ellipsis. */
 const FILL: UiProps = { grow: 1, shrink: true, minW: 0, truncate: true };
+
+const BAR_HEIGHT = 6;
+/** A little taller than the bar, so it shows over any color. */
+const PACE_MARK: UiProps = { w: 2, h: BAR_HEIGHT + 4, radius: 1, fill: "text-strong" };
 
 const SEVERITY: Record<Severity, { tone: string; color: string }> = {
   normal: { tone: "success", color: "text-strong" },
@@ -186,14 +193,17 @@ export function createView(ui: Ui) {
             ...(item.percent === null
               ? []
               : [
-                  ui.progressBar({
-                    w: "full",
-                    value: item.percent,
-                    max: 100,
-                    height: 6,
-                    tone: SEVERITY[item.severity].tone,
-                    label: item.label,
-                  }),
+                  ui.box({ w: BAR_WIDTH, h: BAR_HEIGHT }, [
+                    ui.progressBar({
+                      w: BAR_WIDTH,
+                      value: item.percent,
+                      max: 100,
+                      height: BAR_HEIGHT,
+                      tone: SEVERITY[item.severity].tone,
+                      label: item.label,
+                    }),
+                    ...(item.pace === null ? [] : [ui.col({ ...PACE_MARK, pin: { left: item.pace, top: -2 } })]),
+                  ]),
                 ]),
             ...(item.reset ? [ui.text(item.reset, HINT)] : []),
           ]),
@@ -222,7 +232,7 @@ export function createView(ui: Ui) {
         : []),
       ...(cards.plan ? [planCard(cards.plan)] : []),
     ];
-    return ui.col({ w: COLUMN_WIDTH, h: "full", pr: 7, pb: 7 }, [
+    return ui.col({ w: COLUMN_WIDTH, h: "full", pr: MARGIN, pb: MARGIN }, [
       ui.col({ w: "full", h: "full", gap: 8, scrollY: true }, content),
     ]);
   };

@@ -29,6 +29,13 @@ test("costOf estimates plan sessions and keeps reported costs", () => {
   expect(costOf([usage("Unknown")], PRICES)).toBeNull();
 });
 
+test("costOf has nothing to say before any token", () => {
+  const none = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } };
+  expect(costOf([], PRICES)).toBeNull();
+  expect(costOf([{ ...usage("Claude Opus 5.6"), tokens: none }], PRICES)).toBeNull();
+  expect(costOf([{ ...usage("Unknown"), tokens: none }], PRICES)).toBeNull();
+});
+
 test("costOf counts what Claude Code caches as kept for an hour, which costs twice the input", () => {
   expect(costOf([usage("Claude Opus 5.6", 0, "opus", "claude-agent")], PRICES)?.dollars).toBeCloseTo(27.6);
 });

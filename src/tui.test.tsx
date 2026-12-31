@@ -119,7 +119,7 @@ test("/quota-tokens holds in every window", async () => {
   expect(pretended.server.settings).toEqual({ fullTokens: true });
   expect(await input()).toBe("524,454");
   // Another window changes it back.
-  pretended.emit("rpc.opencode-claudesub-quotas.settings", { fullTokens: false });
+  pretended.emit("rpc.opencode-gauges.settings", { fullTokens: false });
   expect(await input()).toBe("524K");
   // Closed without choosing.
   choose(undefined);

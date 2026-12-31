@@ -11,7 +11,7 @@ import {
   type ActivityTracker,
   type ToolCall,
 } from "./activity.js";
-import { Card, FlowingText, labelColor, rgb, roomBeside, Row, WIDTH } from "./cards.js";
+import { Card, labelColor, roomBeside, Row, WIDTH } from "./cards.js";
 import { truncateEnd, truncateStart } from "./columns.js";
 import { descendants } from "./family.js";
 import { formatElapsed, formatTokens } from "./format.js";
@@ -186,8 +186,8 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   }
 
   function fit(line: Line): string {
-    // The icon and a space come first.
-    const width = roomBeside(line.right, WIDTH) - 2;
+    // The icon and a space come first. A second space keeps "sleep 20" apart from "8K tok".
+    const width = roomBeside(line.right, WIDTH) - 2 - (line.right ? 1 : 0);
     return line.path ? truncateStart(line.text, width) : truncateEnd(line.text, width);
   }
 
@@ -200,7 +200,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   return (
     <Card title="Activity">
       <Show when={!isWorking()}>
-        <IdleRow />
+        <text fg={labelColor(context.theme)}>{"\u25cc Idle"}</text>
       </Show>
       <Index each={lines()}>
         {(line) => {
@@ -227,11 +227,4 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
       </Index>
     </Card>
   );
-}
-
-/** Nothing works, so nothing spins: only the word's colors flow, like the plan's name. */
-function IdleRow() {
-  const context = usePlugin();
-  const label = () => rgb(labelColor(context.theme));
-  return <FlowingText text={"\u25cc Idle"} palette={[label(), label(), rgb(context.theme.text.base)]} />;
 }

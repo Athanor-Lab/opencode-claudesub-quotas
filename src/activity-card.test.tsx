@@ -48,29 +48,21 @@ test("says that it is idle while nothing works, above what is left of the last p
   expect((await rows()).join("\n")).not.toContain("Idle");
 });
 
-test("the colors of Idle flow only while someone can see them", async () => {
-  const timers = watchTimers(100);
+test("has no timer of any pace while it is idle, and one color", async () => {
   const context = createContext();
   context.addSession({ id: "main" });
-  const { screen } = await show(context);
-  const colors = async () => {
-    await screen.renderOnce();
-    return screen.captureSpans().lines[1]!.spans.map((span) => span.fg.toInts().join());
-  };
-  const before = await colors();
-  await Bun.sleep(400);
-  expect(await colors()).not.toEqual(before);
-  context.listeners.blur.forEach((run) => run());
-  expect(timers()).toBe(0);
-  context.listeners.focus.forEach((run) => run());
-  expect(timers()).toBe(1);
-  await screen.dispose();
-  expect(timers()).toBe(0);
-
-  const still = createContext({ animate: false });
-  still.addSession({ id: "main" });
-  expect(await (await show(still)).rows()).toEqual([expect.stringMatching(IDLE)]);
-  expect(timers()).toBe(0);
+  const timers = watchTimers();
+  // The screen of a test may have its own.
+  await draw(context, () => <box />);
+  const ofScreen = timers();
+  const { styleOf } = await show(context);
+  expect(timers()).toBe(2 * ofScreen);
+  expect(context.listeners.focus.size + context.listeners.blur.size).toBe(0);
+  const idle = (await styleOf("Idle"))!;
+  expect(idle.text).toStartWith("\u25cc Idle");
+  // Drawn again with the other labels' color.
+  context.setStore("active", "main", true);
+  expect((await styleOf("working"))!.fg.toInts()).toEqual(idle.fg.toInts());
 });
 
 test("shows the reply, the tools and the files", async () => {
@@ -86,7 +78,7 @@ test("shows the reply, the tools and the files", async () => {
   ]);
   const texts = await rows();
   expect(texts).toHaveLength(4);
-  expect(texts[0]).toMatch(/^\u25b8 shell bun test --watch.*\u2026 . 0s$/);
+  expect(texts[0]).toMatch(/^\u25b8 shell bun test --watch.*\u2026 {2}. 0s$/);
   expect(texts[1]).toMatch(/^\u00b6 reply +. 0s$/);
   expect(texts[2]).toMatch(/~100 tok$/);
   expect(texts[3]).toMatch(/^\u2713 notes\/a\.txt +~6 tok$/);
@@ -111,6 +103,33 @@ test("shows a subagent, which opens on click", async () => {
   expect(texts[1]).toMatch(/^  general \u00b7 failed +12 tok$/);
   await screen.mockMouse.click(6, 2);
   expect(context.opened).toEqual([{ type: "session", sessionID: "child" }]);
+});
+
+test("leaves two columns between a text that is cut and the value beside it", async () => {
+  const context = createContext();
+  context.addSession({ id: "main", messages: [user(0)] });
+  const busy = Date.now() - 8_000;
+  const time = { created: busy, updated: busy, busy };
+  const messages = [user(busy), step(busy + 5, 7_663)];
+  context.addSession({
+    id: "child",
+    parentID: "main",
+    title: "x".repeat(40),
+    agent: "general",
+    running: true,
+    time,
+    messages,
+  });
+  const { rows } = await show(context, [
+    ["session.tool.input.started", { sessionID: "child", id: "a", name: "shell" }],
+    [
+      "session.tool.called",
+      { sessionID: "child", id: "a", input: { command: "sleep 20 && echo a very long command" } },
+    ],
+  ]);
+  const texts = await rows();
+  expect(texts[0]).toMatch(/^\u2699 x+\u2026 {2}. 8s$/);
+  expect(texts[1]).toMatch(/^ {2}general \u00b7 shell \S*\u2026 {2}7\.7K tok$/);
 });
 
 test("writing a file isn't an error", async () => {

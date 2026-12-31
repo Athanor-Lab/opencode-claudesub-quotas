@@ -12,6 +12,7 @@ import {
   planTitle,
 } from "../format.js";
 import { costOf, costText, countOtherModels, newTokens, sumTokens } from "../session.js";
+import { paceCell } from "../graphics.js";
 import { lastRound } from "../round.js";
 import type { QuotaState, Severity } from "../types.js";
 import type { ModelRef, SessionInfo, Store } from "./store.js";
@@ -21,6 +22,8 @@ const SPEED_SLOTS = 18;
 /** Longer paths lose their start, so the file name stays. */
 const PATH_CHARS = 30;
 const RECENT_MS = 10 * 60_000;
+/** In points. The mark on a bar needs to know it. */
+export const BAR_WIDTH = 249;
 
 export type ModelName = (ref: ModelRef) => string;
 
@@ -59,7 +62,15 @@ export interface PlanCard {
   age: string;
   plan: string | null;
   isClaude: boolean;
-  rows: Array<{ label: string; value: string; percent: number | null; severity: Severity; reset: string | null }>;
+  rows: Array<{
+    label: string;
+    value: string;
+    percent: number | null;
+    /** Where on the bar the gone part of the window ends, in points. */
+    pace: number | null;
+    severity: Severity;
+    reset: string | null;
+  }>;
   /** Limits that reset together share this line. */
   reset: { left: string; right: string } | null;
   error: string | null;
@@ -235,6 +246,7 @@ export function planCard(state: QuotaState, now: number): PlanCard {
       label: row.label,
       value: row.percent === null ? (row.amount ? formatAmount(row.amount) : "") : formatPercent(row.percent),
       percent: isUnusedModel(row) ? null : row.percent,
+      pace: paceCell(row.resetsAt, row.windowMs, now, BAR_WIDTH),
       severity: row.severity,
       reset: shared || !row.resetsAt ? null : `Resets in ${formatResetCountdown(row.resetsAt, now)}`,
     })),
@@ -248,5 +260,5 @@ export function planCard(state: QuotaState, now: number): PlanCard {
 export function clockKey(state: QuotaState | null, now: number): string {
   if (!state) return "";
   const card = planCard(state, now);
-  return [card.age, card.error, card.reset?.left, ...card.rows.map((row) => row.reset)].join("|");
+  return [card.age, card.error, card.reset?.left, ...card.rows.flatMap((row) => [row.reset, row.pace])].join("|");
 }

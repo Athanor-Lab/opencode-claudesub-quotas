@@ -13,13 +13,14 @@ function group(digits: string): string {
   return whole.replace(/\B(?=(\d{3})+$)/g, ",") + (fraction ? `.${fraction}` : "");
 }
 
-/** "999", "107K", "6.4M" or "790M", or all the digits. */
+/** "999", "7.7K", "107K", "6.4M" or "790M", or all the digits. */
 export function formatTokens(value: number, isFull: boolean): string {
   if (isFull || value < 1_000) return formatNumber(value);
-  const thousands = Math.round(value / 1_000);
-  if (thousands < 1_000) return `${thousands}K`;
-  const tenths = Math.round(value / 100_000);
-  return tenths < 1_000 ? `${(tenths / 10).toFixed(1)}M` : `${Math.round(value / 1_000_000)}M`;
+  // What rounds up to the next step is written like it: "10K" and "1.0M", not "10.0K" and "1000K".
+  if (value < 9_950) return `${(Math.round(value / 100) / 10).toFixed(1)}K`;
+  if (value < 999_500) return `${Math.round(value / 1_000)}K`;
+  if (value < 99_950_000) return `${(Math.round(value / 100_000) / 10).toFixed(1)}M`;
+  return `${Math.round(value / 1_000_000)}M`;
 }
 
 export function formatDollars(value: number): string {

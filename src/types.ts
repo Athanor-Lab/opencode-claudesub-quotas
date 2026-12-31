@@ -1,5 +1,5 @@
 /** The server part's RPC, also named by windows that can't load its definition. */
-export const RPC_ID = "opencode-claudesub-quotas";
+export const RPC_ID = "opencode-gauges";
 
 /** The provider that signs in through Claude Code. Its limits come with Claude Code's own login. */
 export const CLAUDE_ID = "claude-agent";

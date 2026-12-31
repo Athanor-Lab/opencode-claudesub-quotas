@@ -28,6 +28,11 @@ describe("the desktop bundle", () => {
     const plugin = Bun.TOML.parse(await readFile(join(ROOT, "gui", "plugin.toml"), "utf-8"));
     expect(plugin).toMatchObject({ capabilities: ["server-rpc"], stores: [{ name: "column-hidden" }] });
   });
+
+  test("has the version of the package", async () => {
+    const { version } = JSON.parse(await readFile(join(ROOT, "package.json"), "utf-8"));
+    expect(Bun.TOML.parse(await readFile(join(ROOT, "gui", "plugin.toml"), "utf-8"))).toMatchObject({ version });
+  });
 });
 
 interface Node {
@@ -122,6 +127,8 @@ async function start(
     narrow?: boolean;
     limits?: QuotaState | null;
     serverPart?: boolean;
+    /** The sessions used no tokens yet. */
+    isNew?: boolean;
     /** Messages of the subagents that work since `busyMs`, newest first. */
     working?: Record<string, object[]>;
     busyMs?: number;
@@ -136,6 +143,8 @@ async function start(
   const asked: Array<{ id: string; maxAgeMs: number | null }> = [];
   const opened: unknown[] = [];
   const pages: string[] = [];
+  const paths: string[] = [];
+  if (options.isNew) for (const item of Object.values(sessions)) item.tokens = tokens(0, 0, 0);
   for (const id of Object.keys(options.working ?? {})) sessions[id].time.busy = options.busyMs;
   const events = signal<[{ type: string; data: unknown }]>();
   const routes = signal<[unknown]>();
@@ -154,6 +163,7 @@ async function start(
   let slot: any;
 
   function get(path: string): unknown {
+    paths.push(path);
     if (path === "/api/session/active") return { data: options.working ?? {} };
     const history = /^\/api\/session\/(\w+)\/message\?(?:order=desc&)?limit=\d+(?:&cursor=(\d+))?$/.exec(path);
     if (history) {
@@ -181,7 +191,7 @@ async function start(
     Server: {
       RequestAsync: async (_: string, path: string) => ({ ok: true, status: 200, json: get(path) }),
       RpcAsync: async (rpc: string, method: string, input: any) => {
-        expect(rpc).toBe("opencode-claudesub-quotas");
+        expect(rpc).toBe("opencode-gauges");
         if (method === "limits") asked.push(input);
         if (options.serverPart === false) return { ok: false, status: 404 };
         if (method === "settings") Object.assign(settings, input);
@@ -249,6 +259,7 @@ async function start(
     asked,
     opened,
     pages,
+    paths,
     fired: () => fired,
     draw: (width = 1440): Node | null =>
       slot.render({ Memo: (_: string, __: string, build: () => Node) => build() }, { width }),
@@ -289,7 +300,7 @@ describe("the column", () => {
       "Input",
       "20K",
       "Output",
-      "4K",
+      "4.0K",
       "Cache write",
       "600",
       "Total",
@@ -312,7 +323,7 @@ describe("the column", () => {
     await app.toggleTokens();
     expect(app.settings).toEqual({ fullTokens: true });
     expect(total()).toBe("24,600");
-    await app.emit("rpc.opencode-claudesub-quotas.settings", { fullTokens: false });
+    await app.emit("rpc.opencode-gauges.settings", { fullTokens: false });
     expect(total()).toBe("25K");
   });
 
@@ -325,6 +336,13 @@ describe("the column", () => {
     expect(cost()).toBe("\u2265 $0.21");
   });
 
+  test("has no cost before the first token", async () => {
+    const app = await start({ isNew: true });
+    const words = card(app.draw(), "Session");
+    expect(words).toContain("Total");
+    expect(words.filter((word) => /cost|price|\$/i.test(word))).toEqual([]);
+  });
+
   test("shows the plan with a progress bar per limit and amounts in full", async () => {
     const app = await start();
     const words = card(app.draw(), "Claude plan");
@@ -334,6 +352,37 @@ describe("the column", () => {
     expect(words).toContain("Resets in 13h");
     const bars = all(app.draw()).filter((item) => item.type === "progressBar");
     expect(bars.map((bar) => [bar.props["value"], bar.props["tone"]])).toEqual([[77, "warning"]]);
+  });
+
+  test("marks how much of the window is gone, over the bar", async () => {
+    const hour = 3_600_000;
+    const at = (hours: number) => new Date(NOW + hours * hour + 50_000).toISOString();
+    const row = { id: "a", percent: 40, severity: "normal" as const, windowMs: 5 * hour };
+    const rows = [
+      { ...row, label: "Half", resetsAt: at(2.5) },
+      { ...row, label: "Start", resetsAt: at(5) },
+      { ...row, label: "Past", resetsAt: at(-1) },
+      { ...row, label: "Unknown", resetsAt: at(1), windowMs: undefined },
+    ];
+    const app = await start({ limits: { ...LIMITS, rows: rows as never } });
+    const markOf = (label: string) => {
+      const item = all(app.draw()).find((node) => node.props["key"] === label)!;
+      // The bar itself stays the app's.
+      expect(all(item).filter((node) => node.type === "progressBar")).toHaveLength(1);
+      return all(item).find((node) => node.props["pin"])?.props["pin"].left;
+    };
+    const width = 249;
+    expect(markOf("Half")).toBe(Math.floor(width / 2) - 1);
+    expect(markOf("Start")).toBe(1);
+    expect(markOf("Past")).toBe(width - 2);
+    expect(markOf("Unknown")).toBeUndefined();
+  });
+
+  test("reads as many replies as the terminal's chart draws", async () => {
+    const app = await start();
+    expect(app.paths.filter((path) => path.includes("root/message?type=assistant&order=desc&limit=33"))).toHaveLength(
+      1,
+    );
   });
 
   test("tells other models, old numbers and unused limits like the terminal", async () => {
@@ -419,7 +468,7 @@ describe("activity", () => {
     expect(words).toContain("Writing the reply");
     expect(words).toContain("~125 tok");
     expect(words).toContain("notes/a.txt");
-    expect(words).toContain("~2K tok");
+    expect(words).toContain("~2.0K tok");
     // It has already finished.
     expect(words).not.toContain("Review the change");
 
@@ -432,7 +481,7 @@ describe("activity", () => {
       app.emit("session.step.ended", { sessionID: "child", assistantMessageID: id, tokens: tokens(0, output, 900) });
     await steps("msg_a", 1_200);
     await steps("msg_b", 300);
-    expect(card(app.draw(), "Activity")).toContain("2K tok");
+    expect(card(app.draw(), "Activity")).toContain("1.5K tok");
     const row = all(app.draw()).find((item) => item.props["key"] === "agent-child")!;
     row.props["onPress"]();
     expect(app.opened).toEqual([{ sessionId: "child", server: "local" }]);
@@ -456,7 +505,7 @@ describe("activity", () => {
     const app = await start({ working: { child: messages.toReversed() }, busyMs: NOW - 9_000 });
     const words = card(app.draw(), "Activity");
     expect(words).toContain("general \u00b7 working");
-    expect(words).toContain("7K tok");
+    expect(words).toContain("7.0K tok");
     // Only as far back as it needs to.
     expect(app.pages).toEqual(["child 0", "child 2"]);
   });

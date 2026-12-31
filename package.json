@@ -1,9 +1,32 @@
 {
-  "name": "opencode-claudesub-quotas",
-  "version": "0.3.0",
-  "description": "Plan limits and balances of your AI providers in the OpenCode sidebar",
-  "license": "SEE LICENSE IN LICENSE.md",
-  "repository": "github:Athanor-Lab/opencode-claudesub-quotas",
+  "name": "opencode-gauges",
+  "version": "0.4.0",
+  "description": "See your AI plan's limits, the session's tokens and what the agents are doing, in OpenCode's terminal and desktop app",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "usage",
+    "limits",
+    "quota",
+    "tokens",
+    "cost",
+    "subagents",
+    "claude",
+    "chatgpt",
+    "copilot",
+    "openrouter",
+    "sidebar",
+    "tui",
+    "desktop"
+  ],
+  "license": "MIT",
+  "author": "Alcahest (https://github.com/xAlcahest)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Athanor-Lab/opencode-gauges.git"
+  },
+  "homepage": "https://github.com/Athanor-Lab/opencode-gauges#readme",
+  "bugs": "https://github.com/Athanor-Lab/opencode-gauges/issues",
   "type": "module",
   "bin": {
     "quota-panel": "./src/cli.ts"
@@ -17,7 +40,10 @@
     "index.ts",
     "tui.ts",
     "src",
-    "gui"
+    "gui",
+    "!src/**/*.test.ts",
+    "!src/**/*.test.tsx",
+    "!src/test-sidebar.tsx"
   ],
   "scripts": {
     "dev": "bun run src/cli.ts",

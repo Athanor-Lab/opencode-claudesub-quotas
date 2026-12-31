@@ -33,7 +33,7 @@ const TOKEN_OPTIONS = [
 ];
 
 export default Plugin.define({
-  id: "opencode-claudesub-quotas",
+  id: "opencode-gauges",
   setup(context) {
     // 0 seconds means "after every prompt".
     const [settings, updateSettings] = context.storage.store("settings", {
