@@ -329,9 +329,10 @@ describe("the session's details", () => {
       title: "Session",
       description: "root \u00b7 Claude Opus 5.6",
     });
-    expect(words).toStartWith("Context | compacts at 850K | 187K / 1.0M | 18.7% | What fills it");
+    expect(words).toStartWith("Claude plan | \u2726 Ultra | Weekly | 77% | 23% left \u00b7 resets in ");
+    expect(words).toContain("Context | compacts at 850K | 187K / 1.0M | 18.7% | What fills it");
     expect(words).toContain("Shell | ~75 | 75.0% | Messages | ~25 | 25.0% | Last request | Input | 6 | Output | 1.3K");
-    expect(words).toContain("In 1 subagent | 12K | By model | Claude Opus 5.6 | 25K tokens \u00b7 \u2248 $0.36");
+    expect(words).toContain("In 1 subagent | 12K | By model | Claude Opus 5.6 | 25K tokens | \u2248 $0.36");
     expect(words).not.toContain("Reading");
   });
 

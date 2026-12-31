@@ -26,6 +26,22 @@ export function barCells(percent: number, width: number): string[] {
   return Array.from({ length: width }, (_, cell) => EIGHTHS[Math.min(8, eighths - cell * 8) - 1] ?? EMPTY);
 }
 
+/** Shares a bar's cells among some percentages that add up to 100, so that together they fill it. */
+export function splitCells(percents: readonly number[], width: number): number[] {
+  const exact = percents.map((percent) => (clampPercent(percent) / 100) * width);
+  const cells = exact.map(Math.floor);
+  const missing = Math.max(0, Math.round(exact.reduce((sum, value) => sum + value, 0)) - cells.reduce((sum, value) => sum + value, 0));
+  const byRest = exact.map((value, index) => ({ index, rest: value % 1 })).sort((left, right) => right.rest - left.rest);
+  for (const { index } of byRest.slice(0, missing)) cells[index]!++;
+  return cells;
+}
+
+/** How much of a limit's window is gone, from 0 to 1. Null when it isn't known. */
+export function goneShare(resetsAt: string | null, windowMs: number | undefined, nowMs: number): number | null {
+  const leftMs = resetsAt === null || !windowMs ? NaN : new Date(resetsAt).getTime() - nowMs;
+  return Number.isFinite(leftMs) ? Math.max(0, Math.min(1, 1 - leftMs / windowMs!)) : null;
+}
+
 /**
  * The cell of a bar that tells how much of a limit's window is gone, so a bar beyond it is
  * going too fast. Never the first or the last one, which are round. Null when it isn't known.
@@ -36,9 +52,8 @@ export function paceCell(
   nowMs: number,
   width: number,
 ): number | null {
-  const leftMs = resetsAt === null || !windowMs ? NaN : new Date(resetsAt).getTime() - nowMs;
-  if (!Number.isFinite(leftMs)) return null;
-  const gone = Math.max(0, Math.min(1, 1 - leftMs / windowMs!));
+  const gone = goneShare(resetsAt, windowMs, nowMs);
+  if (gone === null) return null;
   return Math.max(1, Math.min(width - 2, Math.floor(gone * width)));
 }
 

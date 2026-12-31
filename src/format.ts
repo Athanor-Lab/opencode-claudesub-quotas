@@ -2,6 +2,7 @@ import type { Amount, QuotaRow, QuotaState } from "./types.js";
 
 /** From when a card tells the age of its numbers. */
 const OLD_MS = 5 * 60_000;
+const RECENT_MS = 10 * 60_000;
 
 /** "1,234,567" or "1,234.5". By hand, because the desktop window has no `Intl`. */
 export function formatNumber(value: number): string {
@@ -52,7 +53,7 @@ export function errorText({ name, error }: Pick<QuotaState, "name" | "error">): 
     case "no_credentials":
       return isClaude ? "Not signed in: claude auth login" : "Not signed in: use /connect";
     case "expired":
-      return isClaude ? "Login expired: run claude once" : `${name} refused the login`;
+      return isClaude ? "Signed out: claude auth login" : `${name} refused the login`;
     case "rate_limited":
       return "Rate limited, retrying later";
     case "network":
@@ -66,6 +67,12 @@ export function errorText({ name, error }: Pick<QuotaState, "name" | "error">): 
     default:
       return `HTTP ${error.slice("http_".length)} from ${service}`;
   }
+}
+
+/** What went wrong and still matters. Being rate limited doesn't while the numbers are recent. */
+export function errorOf({ error, fetchedAtMs }: QuotaState, nowMs: number): QuotaState["error"] {
+  const isRecent = fetchedAtMs !== null && nowMs - fetchedAtMs < RECENT_MS;
+  return error === "rate_limited" && isRecent ? null : error;
 }
 
 /** The title of a plan's card, with the age of its numbers when they are old. */

@@ -4,9 +4,11 @@ import type { ResolvedTheme } from "@opencode/theme/tui";
 import { RGBA } from "@opentui/core";
 import type { JSX } from "@opentui/solid";
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js";
+import type { Kind } from "./details.js";
 import { descendants } from "./family.js";
 import { columnsOf, truncateEnd } from "./columns.js";
 import {
+  errorOf,
   errorText,
   formatAmount,
   formatPercent,
@@ -37,7 +39,6 @@ import type { QuotaRow, QuotaState } from "./types.js";
 // The sidebar is 38 columns wide inside its padding. Its scrolling part keeps one for the
 // scrollbar, and the cards at the bottom do the same to line up. Border and padding take 4.
 export const WIDTH = 33;
-const RECENT_MS = 10 * 60_000;
 const PLASMA_FRAME_MS = 100;
 
 export function Card(props: { title: string; children: JSX.Element; onOpen?: () => void }) {
@@ -127,6 +128,52 @@ export function labelColor(theme: ResolvedTheme): RGBA {
   return mix(theme.text.muted, theme.text.base, 0.25);
 }
 
+export const ICONS: Record<Kind, string> = {
+  input: "\u2191",
+  output: "\u2193",
+  reasoning: "\u25cb",
+  cacheWrite: "\u25c6",
+  total: "\u03a3",
+  cacheRead: "\u25c7",
+  hits: "%",
+  cost: "$",
+  subagents: "+",
+};
+
+export function kindColor(theme: ResolvedTheme, kind: Kind): RGBA {
+  const { feedback, base } = theme.text;
+  switch (kind) {
+    case "input":
+      return feedback.info.base;
+    case "output":
+      return theme.hue.accent[200];
+    case "reasoning":
+      return mix(theme.hue.accent[200], base, 0.5);
+    case "cacheWrite":
+      return feedback.warning.base;
+    case "hits":
+    case "cost":
+      return feedback.success.base;
+    case "total":
+      return base;
+    default:
+      return labelColor(theme);
+  }
+}
+
+export function percentColor(theme: ResolvedTheme, row: QuotaRow): RGBA {
+  const { feedback, base } = theme.text;
+  if (row.severity === "critical") return feedback.error.base;
+  return row.severity === "warning" ? feedback.warning.base : base;
+}
+
+/** The theme's own colors that tell things apart, darker the second time around. */
+export function seriesColor(theme: ResolvedTheme, index: number): RGBA {
+  const { categorical } = theme;
+  const color = categorical[index % categorical.length]![200];
+  return index < categorical.length ? color : mix(color, theme.background.raised.max, 0.45);
+}
+
 export function mix(from: RGBA, to: RGBA, amount: number): RGBA {
   const [start, end] = [from.toInts(), to.toInts()];
   const channel = (index: 0 | 1 | 2) => Math.round(start[index] + (end[index] - start[index]) * amount);
@@ -134,13 +181,13 @@ export function mix(from: RGBA, to: RGBA, amount: number): RGBA {
 }
 
 /** The plan's name in Anthropic's colors, or the theme's for other providers. They flow while the terminal has focus. */
-function PlanName(props: { plan: string; isClaude: boolean }) {
+export function PlanName(props: { plan: string; isClaude: boolean }) {
   const context = usePlugin();
   const [time, setTime] = createSignal(Date.now());
   const style = createMemo(() => {
     if (props.isClaude) return planStyle(props.plan, context.themeMode);
     const rgb = (color: RGBA) => color.toInts().slice(0, 3) as unknown as RGB;
-    const accent = rgb(context.theme.hue.accent[500]);
+    const accent = rgb(context.theme.hue.accent[200]);
     return { symbol: "\u25c6", palette: [accent, accent, rgb(context.theme.text.base)] };
   });
 
@@ -178,11 +225,6 @@ const fitPlan = (plan: string) => truncateEnd(plan, WIDTH - "Plan ".length - 2);
 export function PlanCard(props: { state: QuotaState; now: number }) {
   const context = usePlugin();
   const label = () => labelColor(context.theme);
-  const percentColor = (row: QuotaRow) => {
-    const { feedback, base } = context.theme.text;
-    if (row.severity === "critical") return feedback.error.base;
-    return row.severity === "warning" ? feedback.warning.base : base;
-  };
   const title = () => {
     const { name, age } = planTitle(props.state, props.now);
     // The border keeps a space and a line on each side of the title.
@@ -197,12 +239,7 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
     sharedReset() || !row.resetsAt ? "" : ` \u21bb ${formatResetCountdown(row.resetsAt, props.now)}`;
   const valueOf = (row: QuotaRow) =>
     row.percent === null ? (row.amount ? formatAmount(row.amount) : "") : formatPercent(row.percent);
-  // Being rate limited doesn't matter while the numbers are recent.
-  const error = createMemo(() => {
-    const { error: reason, fetchedAtMs } = props.state;
-    const recent = fetchedAtMs !== null && props.now - fetchedAtMs < RECENT_MS;
-    return reason === "rate_limited" && recent ? null : reason;
-  });
+  const error = createMemo(() => errorOf(props.state, props.now));
   return (
     <Card title={title()}>
       <Show when={props.state.plan}>
@@ -226,7 +263,7 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
                 </text>
               }
               right={
-                <text fg={percentColor(row)}>
+                <text fg={percentColor(context.theme, row)}>
                   <b>{valueOf(row)}</b>
                 </text>
               }
@@ -303,16 +340,16 @@ export function SessionCard(props: {
   );
 
   const lines = createMemo(() => {
-    const { feedback, base } = context.theme.text;
     const { input, output, cacheWrite, cacheRead } = totals();
     // Cache reads come after the total because they are not part of it.
-    return [
-      { icon: "\u2191", label: "input", value: input, color: feedback.info.base },
-      { icon: "\u2193", label: "output", value: output, color: context.theme.hue.accent[500] },
-      { icon: "\u25c6", label: "cache write", value: cacheWrite, color: feedback.warning.base },
-      { icon: "\u03a3", label: "total", value: newTokens(totals()), color: base },
-      { icon: "\u25c7", label: "cache read", value: cacheRead, color: labelColor(context.theme) },
+    const counts: Array<{ kind: Kind; label: string; value: number }> = [
+      { kind: "input", label: "input", value: input },
+      { kind: "output", label: "output", value: output },
+      { kind: "cacheWrite", label: "cache write", value: cacheWrite },
+      { kind: "total", label: "total", value: newTokens(totals()) },
+      { kind: "cacheRead", label: "cache read", value: cacheRead },
     ];
+    return counts.map((count) => ({ ...count, icon: ICONS[count.kind], color: kindColor(context.theme, count.kind) }));
   });
 
   return (
@@ -328,7 +365,7 @@ export function SessionCard(props: {
             }
             right={
               <text fg={labelColor(context.theme)}>
-                <span style={{ fg: context.theme.hue.accent[500] }}>{effort(current().effort)[0]}</span>
+                <span style={{ fg: context.theme.hue.accent[200] }}>{effort(current().effort)[0]}</span>
                 {effort(current().effort)[1]}
               </text>
             }
@@ -361,7 +398,7 @@ export function SessionCard(props: {
         )}
       </Show>
       <Show when={replies().length > 1}>
-        <text fg={context.theme.hue.accent[500]}>{sparkline(replies(), MAX_REPLIES)}</text>
+        <text fg={context.theme.hue.accent[200]}>{sparkline(replies(), MAX_REPLIES)}</text>
         <Row
           left={<text fg={labelColor(context.theme)}>output per reply</text>}
           right={

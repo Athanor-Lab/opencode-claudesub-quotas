@@ -34,6 +34,6 @@ The example answers in the tests come from each provider's documentation or from
 
 OpenCode doesn't have Claude's login, because Claude Code keeps it. So for Claude the plugin:
 
-- Reads the access token Claude Code saved: `CLAUDE_CODE_OAUTH_TOKEN`, then the macOS Keychain, then `.credentials.json` in `~/.claude` or `CLAUDE_CONFIG_DIR`. With `CLAUDE_CONFIG_DIR` set, the Keychain is skipped.
-- Never changes or refreshes the token. If it has expired, run `claude` once.
+- Reads the access token Claude Code saved: `CLAUDE_CODE_OAUTH_TOKEN`, then the macOS Keychain, then `.credentials.json` in `~/.claude` or `CLAUDE_CONFIG_DIR`. With `CLAUDE_CONFIG_DIR` set, it looks in the Keychain for the login of that folder.
+- Never changes the token. When it has expired, the plugin runs `claude auth status`, and Claude Code renews its own login. That asks no model anything and costs nothing. Only when Claude Code can't renew it either, for example after signing out, the card asks for `claude auth login`.
 - Calls `api.anthropic.com/api/oauth/usage` at startup and after every prompt by default. That is one call per prompt: tool calls and subagents don't trigger it, also when they report back. This endpoint is undocumented and may change.

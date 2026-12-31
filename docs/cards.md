@@ -58,13 +58,14 @@ Each reply is priced with the model that wrote it, also after you change model. 
 
 A click on the card, or `/quota-session`, opens them over the conversation. They follow the session while they are open. Esc closes them, and the arrows scroll when they don't fit.
 
+- **The plan.** The limits of the session's provider, in words too: how much is left, when it resets, and how much of the window's time is gone, which is the mark on the bar. The words turn yellow when you are using a limit so fast that it would end before the reset. Providers that don't tell their limits don't have this part.
 - **Context.** What the last request sent, as the provider counted it, over the most the model takes. The mark on the bar is where OpenCode compacts the session by itself.
-- **What fills it.** OpenCode's own estimate, largest first. "Shell" and "Files" are the calls and their results, "Other tools" the rest of them, also from MCP servers. "Instructions" are files like `AGENTS.md`, and "Tool definitions" what the model is told about its tools. The parts don't add up exactly to the context, because they are estimated from the length of the text.
+- **What fills it.** OpenCode's own estimate, largest first, each part with its color on the bar. The colors are the theme's. "Shell" and "Files" are the calls and their results, "Other tools" the rest of them, also from MCP servers. "Instructions" are files like `AGENTS.md`, and "Tool definitions" what the model is told about its tools. The parts don't add up exactly to the context, because they are estimated from the length of the text.
 - **Last request.** Of this session only, without its subagents. "Cache hits" is how much of what was sent came from the cache.
 - **Whole session.** The numbers of the card, with its subagents, and how much of the total is theirs. Here reasoning has its own line.
 - **By model.** The tokens without cache reads, and the price when it is known.
 
-OpenCode's endpoint for the context is experimental. When it doesn't answer, the details say so and leave out the first three.
+OpenCode's endpoint for the context is experimental. When it doesn't answer, the details say so and leave out the context, what fills it and the last request.
 
 ## Activity
 
@@ -82,7 +83,7 @@ It differs from the terminal in a few places:
 
 - The plan's name is a still badge.
 - A click on a subagent opens it, and Esc goes back.
-- In the session's details the context's bar has no mark. Where OpenCode compacts is only written above it.
+- In the session's details the colors of the parts are always the same, because the app's themes don't have a list of them.
 - The server part reads `~/.claude/pricing.tsv`, so the file has to be on the machine where the server runs.
 - `animate`, `rounded` and the `/quota` commands are for the terminal only. The command palette has *Limits: show the session's details*, and *Limits: short or full token numbers*, which does the same as `/quota-tokens`: the choice holds in the app and in every terminal.
 

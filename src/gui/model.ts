@@ -1,6 +1,7 @@
 /** What the three cards say. No UI here, so it can be tested on its own. */
 import { agentState, estimateTokens, pathOf, speedOf, targetOf, type AgentState, type ToolCall } from "../activity.js";
 import {
+  errorOf,
   errorText,
   formatAmount,
   formatElapsed,
@@ -11,7 +12,7 @@ import {
   isUnusedModel,
   planTitle,
 } from "../format.js";
-import { detailsOf, type Details } from "../details.js";
+import { detailsOf, planOf, type Details, type PlanDetails } from "../details.js";
 import { costOf, costText, countOtherModels, newTokens, sumTokens } from "../session.js";
 import { paceCell } from "../graphics.js";
 import { lastRound } from "../round.js";
@@ -22,7 +23,6 @@ const MAX_TOOLS = 3;
 const SPEED_SLOTS = 18;
 /** Longer paths lose their start, so the file name stays. */
 const PATH_CHARS = 30;
-const RECENT_MS = 10 * 60_000;
 /** In points. The mark on a bar needs to know it. */
 export const BAR_WIDTH = 249;
 
@@ -123,9 +123,11 @@ export interface SessionDetails extends Details {
   subtitle: string;
   /** What OpenCode answered about the context. */
   state: "loading" | "missing" | "known";
+  /** Null when the provider doesn't tell its limits. */
+  plan: (PlanDetails & { isClaude: boolean }) | null;
 }
 
-export function sessionDetails(store: Store, modelName: ModelName): SessionDetails | null {
+export function sessionDetails(store: Store, modelName: ModelName, now: number): SessionDetails | null {
   const root = store.routed();
   const session = root ? store.session(root) : undefined;
   if (!root || !session) return null;
@@ -134,6 +136,8 @@ export function sessionDetails(store: Store, modelName: ModelName): SessionDetai
   const below = store.descendants(root);
   const model = store.model(root);
   const context = store.context();
+  const limits = store.limits();
+  const plan = planOf(limits, now);
   return {
     ...detailsOf({
       context: context ?? null,
@@ -144,6 +148,7 @@ export function sessionDetails(store: Store, modelName: ModelName): SessionDetai
     }),
     subtitle: [session.title, model && modelName(model)].filter(Boolean).join(" \u00b7 "),
     state: context === undefined ? "loading" : context === null ? "missing" : "known",
+    plan: plan && { ...plan, isClaude: limits?.name === "Claude" },
   };
 }
 
@@ -263,9 +268,7 @@ function relative(store: Store, id: string, path: string): string {
 export function planCard(state: QuotaState, now: number): PlanCard {
   const [first, ...others] = state.rows.filter((row) => row.percent !== null);
   const shared = first?.resetsAt && others.every((row) => row.resetsAt === first.resetsAt) ? first.resetsAt : null;
-  // Being rate limited doesn't matter while the numbers are recent.
-  const recent = state.fetchedAtMs !== null && now - state.fetchedAtMs < RECENT_MS;
-  const reason = state.error === "rate_limited" && recent ? null : state.error;
+  const reason = errorOf(state, now);
   const title = planTitle(state, now);
   return {
     title: title.name,

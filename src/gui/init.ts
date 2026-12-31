@@ -127,8 +127,8 @@ module.exports = plugin.defineWindow((ctx) => {
     size: "tall",
     render: (view) =>
       view.Memo("details", `${store.routed()}:${changed.Version()}`, () => {
-        const data = sessionDetails(store, modelName);
-        return data ? details(data) : ui.col({});
+        const data = sessionDetails(store, modelName, Date.now());
+        return data ? details(data, Date.now()) : ui.col({});
       }),
   });
 
