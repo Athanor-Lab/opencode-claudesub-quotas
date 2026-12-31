@@ -11,6 +11,7 @@ What changed for the people who use the plugin. The rules for the numbers are in
 
 ### Fixed
 
+- Installing the plugin downloads only the plugin. Before, npm also fetched about 300 packages that OpenCode already has, and security scanners listed their warnings under this one.
 - In the desktop app, the limits stay up to date while a reply is on. Before, they changed only when it ended, so with opencode-pitstop the card could say 91% while the work was stopped at 98%.
 - A choice of short or full token numbers holds in every folder at once. Before, a window in another folder could go back to the old one.
 
