@@ -23,6 +23,14 @@ test("tokens are short until someone asks for all the digits, also after a resta
   expect(await createSettings(file).get()).toEqual({ fullTokens: true });
 });
 
+test("a change holds in every folder, although OpenCode loads the plugin again for each one", async () => {
+  const file = await newFile();
+  const [one, other] = [createSettings(file), createSettings(file)];
+  expect(await other.get()).toEqual({ fullTokens: false });
+  await one.set({ fullTokens: true });
+  expect(await other.get()).toEqual({ fullTokens: true });
+});
+
 test("a broken file counts as none", async () => {
   const file = await newFile();
   await createSettings(file).set({ fullTokens: true });
