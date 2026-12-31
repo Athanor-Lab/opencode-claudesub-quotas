@@ -920,6 +920,16 @@ function createStore(host) {
     }
     host.changed();
   }
+  async function lookAtLimits() {
+    const id = routed && providerOf(routed);
+    if (!id)
+      return;
+    const output = await host.api.rpc("limits", { id, maxAgeMs: null }, directoryOf(routed));
+    if (!output || output.state === undefined || isDeepEqual(output.state, limits.get(id)))
+      return;
+    limits.set(id, output.state);
+    host.changed();
+  }
   async function loadContext() {
     const id = routed;
     if (!id)
@@ -1144,6 +1154,7 @@ function createStore(host) {
     fullTokens: () => settings.fullTokens,
     toggleFullTokens: () => syncSettings({ fullTokens: !settings.fullTokens }),
     loadContext,
+    lookAtLimits,
     context: () => context && context.id === routed ? context.usage : undefined,
     limits: () => {
       const provider = routed ? providerOf(routed) : undefined;
@@ -1151,6 +1162,7 @@ function createStore(host) {
     }
   };
 }
+var isDeepEqual = (one, other) => JSON.stringify(one) === JSON.stringify(other);
 
 // src/plasma.ts
 var DARK = [20, 20, 19];
@@ -1451,6 +1463,7 @@ function createView(ui) {
 
 // src/gui/init.ts
 var TICK_S = 1;
+var LOOK_TICKS = 5;
 var MIN_WINDOW = 960;
 var DETAILS = "session";
 var CHANGES = new Set(["session.step.ended", "session.compaction.ended", "session.revert.committed", "session.model.selected"]);
@@ -1579,10 +1592,15 @@ module.exports = plugin.defineWindow((ctx) => {
   let focused = true;
   let drawnClock = "";
   let timer;
+  let ticks = 0;
   function tick() {
     timer = task.delay(TICK_S, tick);
     if (!focused || hidden.Get() || !sessionOnScreen())
       return;
+    if (store.idle())
+      ticks = 0;
+    else if (++ticks % LOOK_TICKS === 0)
+      store.lookAtLimits();
     const clock = clockKey(store.limits(), Date.now());
     if (!store.busy() && clock === drawnClock)
       return;
