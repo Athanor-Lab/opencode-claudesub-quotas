@@ -1,0 +1,11 @@
+name: Idea
+description: Something the plugin could do, or a provider it could support
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: The idea
+      description: What you would like, and what for. For a provider, link the page that documents its limits if there is one.
+    validations:
+      required: true
