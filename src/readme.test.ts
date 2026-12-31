@@ -33,6 +33,15 @@ test("the documents link only to files that are there", async () => {
   }
 });
 
+test("the changelog tells about the version in package.json", async () => {
+  const { version } = JSON.parse(await read("package.json"));
+  const { stdout, exitCode } = Bun.spawnSync([join(ROOT, ".github/scripts/release-notes.sh"), version]);
+  expect(exitCode).toBe(0);
+  expect(stdout.toString()).toMatch(/^\S/);
+  expect(stdout.toString()).not.toContain("\n## ");
+  expect(Bun.spawnSync([join(ROOT, ".github/scripts/release-notes.sh"), "9.9.9"]).exitCode).toBe(1);
+});
+
 test("the README counts every provider", async () => {
   const { PLANS } = await import("./providers/plans.js");
   const { KEYS } = await import("./providers/keys.js");

@@ -1,0 +1,37 @@
+# Changelog
+
+What changed for the people who use the plugin. The rules for the numbers are in [AGENTS.md](AGENTS.md).
+
+## Unreleased
+
+## 0.5.0 (2026-12-31)
+
+### Added
+
+- Click the Session card, or use `/quota-session`, to see everything about the session: what is left of the plan, how full the context is, what fills it, the last request and what each model used. It works in the terminal and in the desktop app.
+- The plan in words: how much is left, when it resets and how much of the time is gone.
+
+### Changed
+
+- When Claude's login expires, Claude Code renews it by itself. Before, the card asked you to run `claude` once.
+- The numbers' colors are clearer, and an effort that is only the model's default is left out.
+
+### Fixed
+
+- Without a network, the card no longer says that Claude's login has expired.
+- With `CLAUDE_CONFIG_DIR` on macOS, Claude's login is found in the Keychain too.
+
+## 0.4.0 (2026-12-31)
+
+The first version on npm, with a new name: it was `opencode-claudesub-quotas`.
+
+### Added
+
+- The limits or credits of 40 providers, not only Claude's.
+- The cards in the desktop app.
+- `/quota-tokens` chooses between short and full token numbers.
+- A mark on each bar shows how much of the limit's time is gone.
+
+### Changed
+
+- Each reply is priced with the model that wrote it.

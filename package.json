@@ -28,6 +28,7 @@
   "homepage": "https://github.com/Athanor-Lab/opencode-gauges#readme",
   "bugs": "https://github.com/Athanor-Lab/opencode-gauges/issues",
   "type": "module",
+  "packageManager": "bun@1.4.5",
   "bin": {
     "quota-panel": "src/cli.ts"
   },
