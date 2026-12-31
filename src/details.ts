@@ -1,6 +1,8 @@
 /** What the details of a session say, in the terminal and in the desktop app. No UI here. */
-import { formatTokens } from "./format.js";
+import { errorOf, errorText, formatAmount, formatPercent, formatResetCountdown, formatResetDay, formatTokens, isUnusedModel, planTitle } from "./format.js";
+import { goneShare } from "./graphics.js";
 import { costOf, costText, modelKey, newTokens, sumTokens, type Prices, type SessionUsage, type Tokens } from "./session.js";
+import type { QuotaRow, QuotaState } from "./types.js";
 
 /** The parts used of what OpenCode answers about a session's context. */
 export interface ContextUsage {
@@ -20,9 +22,34 @@ export interface ContextUsage {
   buckets: ReadonlyArray<{ id: string; tokens: number }>;
 }
 
+/** What a number counts. Each has its own icon and color, the same as in the card. */
+export type Kind = "input" | "output" | "reasoning" | "cacheWrite" | "cacheRead" | "hits" | "total" | "cost" | "subagents";
+
 export interface Detail {
   label: string;
   value: string;
+}
+
+export interface Count extends Detail {
+  kind: Kind;
+}
+
+/** A limit of the plan, told in words too. */
+export interface PlanLimit extends Detail {
+  row: QuotaRow;
+  /** "77% left \u00b7 resets in 4d 16h (Tue 12:00)", or empty when there is nothing to add. */
+  left: string;
+  /** "34% of the time is gone", or empty when it isn't known. */
+  gone: string;
+  /** Used so fast that it would end before the reset. */
+  isFast: boolean;
+}
+
+export interface PlanDetails {
+  title: string;
+  plan: string | null;
+  limits: PlanLimit[];
+  error: string | null;
 }
 
 export interface Details {
@@ -36,10 +63,10 @@ export interface Details {
     note: string;
   } | null;
   /** The last request of the session, without its subagents. */
-  last: Detail[];
+  last: Count[];
   parts: Array<Detail & { percent: number; share: string }>;
   /** The session with its subagents, like the card. */
-  session: Detail[];
+  session: Count[];
   models: Array<Detail & { tokens: string }>;
 }
 
@@ -81,16 +108,16 @@ export function detailsOf(input: {
   return {
     ...contextOf(context, count),
     session: [
-      { label: "Input", value: count(totals.input) },
-      { label: "Output", value: count(totals.output - reasoning) },
-      { label: "Reasoning", value: count(reasoning) },
-      { label: "Cache write", value: count(totals.cacheWrite) },
-      { label: "Total", value: count(newTokens(totals)) },
-      { label: "Cache read", value: count(totals.cacheRead) },
-      { label: "Cache hits", value: hits(totals) },
-      ...(cost ? [{ label: cost.estimated ? "List price" : "Cost", value: costText(cost) }] : []),
+      { kind: "input", label: "Input", value: count(totals.input) },
+      { kind: "output", label: "Output", value: count(totals.output - reasoning) },
+      { kind: "reasoning", label: "Reasoning", value: count(reasoning) },
+      { kind: "cacheWrite", label: "Cache write", value: count(totals.cacheWrite) },
+      { kind: "total", label: "Total", value: count(newTokens(totals)) },
+      { kind: "cacheRead", label: "Cache read", value: count(totals.cacheRead) },
+      { kind: "hits", label: "Cache hits", value: hits(totals) },
+      ...(cost ? [{ kind: "cost" as const, label: cost.estimated ? "List price" : "Cost", value: costText(cost) }] : []),
       ...(subagents.count > 0
-        ? [{ label: subagents.count === 1 ? "In 1 subagent" : `In ${subagents.count} subagents`, value: count(below) }]
+        ? [{ kind: "subagents" as const, label: subagents.count === 1 ? "In 1 subagent" : `In ${subagents.count} subagents`, value: count(below) }]
         : []),
     ],
     models: modelsOf(usage, prices, count),
@@ -121,12 +148,12 @@ function contextOf(context: ContextUsage | null, count: (value: number) => strin
       note: notes.join(" \u00b7 "),
     },
     last: [
-      { label: "Input", value: count(last.input) },
-      { label: "Output", value: count(lastOutput) },
-      { label: "Reasoning", value: count(lastReasoning) },
-      { label: "Cache write", value: count(last.cacheWrite) },
-      { label: "Cache read", value: count(last.cacheRead) },
-      { label: "Cache hits", value: hits(last) },
+      { kind: "input", label: "Input", value: count(last.input) },
+      { kind: "output", label: "Output", value: count(lastOutput) },
+      { kind: "reasoning", label: "Reasoning", value: count(lastReasoning) },
+      { kind: "cacheWrite", label: "Cache write", value: count(last.cacheWrite) },
+      { kind: "cacheRead", label: "Cache read", value: count(last.cacheRead) },
+      { kind: "hits", label: "Cache hits", value: hits(last) },
     ],
     parts: [...sizes]
       .filter(([, tokens]) => tokens > 0)
@@ -137,6 +164,36 @@ function contextOf(context: ContextUsage | null, count: (value: number) => strin
         percent: (tokens / estimated) * 100,
         share: shareOf(tokens, estimated),
       })),
+  };
+}
+
+/** The limits of the provider's plan. Null when it doesn't tell them. */
+export function planOf(state: QuotaState | null | undefined, now: number): PlanDetails | null {
+  if (!state) return null;
+  const error = errorOf(state, now);
+  const { name, age } = planTitle(state, now);
+  return {
+    title: name + age,
+    plan: state.plan,
+    limits: state.rows.map((row) => limitOf(row, now)),
+    error: error && errorText({ name: state.name, error }),
+  };
+}
+
+function limitOf(row: QuotaRow, now: number): PlanLimit {
+  const { percent, resetsAt, amount } = row;
+  const value = percent === null ? (amount ? formatAmount(amount) : "") : formatPercent(percent);
+  if (percent === null || isUnusedModel(row)) return { row, label: row.label, value, left: "", gone: "", isFast: false };
+  const gone = goneShare(resetsAt, row.windowMs, now);
+  const reset = resetsAt && `resets in ${formatResetCountdown(resetsAt, now)} (${formatResetDay(resetsAt)})`;
+  return {
+    row,
+    label: row.label,
+    value,
+    left: [`${formatPercent(100 - percent)} left`, reset].filter(Boolean).join(" \u00b7 "),
+    gone: gone === null ? "" : `${formatPercent(gone * 100)} of the time is gone`,
+    // The first percents say nothing yet.
+    isFast: gone !== null && percent >= 10 && percent > gone * 100,
   };
 }
 

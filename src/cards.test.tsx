@@ -139,8 +139,8 @@ describe("Session", () => {
     ));
     const colorOf = async (words: string) => (await styleOf(words))!.fg.toInts();
     const { text, hue } = THEME;
-    expect(await colorOf("\u2193")).toEqual(hue.accent[500].toInts());
-    expect(await colorOf("\u2588")).toEqual(hue.accent[500].toInts());
+    expect(await colorOf("\u2193")).toEqual(hue.accent[200].toInts());
+    expect(await colorOf("\u2588")).toEqual(hue.accent[200].toInts());
     expect(await colorOf("\u25c7")).toEqual(await colorOf("cache read"));
     expect(await colorOf("$0.00")).toEqual(text.base.toInts());
     expect((await styleOf("$0.00"))!.attributes & 1).toBe(1);

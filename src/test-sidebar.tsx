@@ -35,7 +35,8 @@ export const THEME = {
     },
   },
   background: { raised: { max: color("#333333") } },
-  hue: { accent: { 500: color("#f500f5") } },
+  hue: { accent: { 200: color("#f500f5") } },
+  categorical: ["#f6a000", "#a000f6", "#0000f6", "#f6f600"].map((hex) => ({ 200: color(hex) })),
 };
 
 export interface PretendedSession {

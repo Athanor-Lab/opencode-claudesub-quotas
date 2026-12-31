@@ -2,30 +2,40 @@
 import { usePlugin } from "@opencode/plugin/tui";
 import type { ScrollBoxRenderable } from "@opentui/core";
 import { useTerminalDimensions } from "@opentui/solid";
-import { createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
-import { labelColor, LimitBar, mix, Row } from "./cards.js";
+import { createMemo, createSignal, For, Index, onCleanup, Show, type JSX } from "solid-js";
+import { ICONS, kindColor, labelColor, LimitBar, mix, percentColor, PlanName, Row, seriesColor } from "./cards.js";
 import { columnsOf, truncateEnd } from "./columns.js";
-import { detailsOf, type ContextUsage, type Detail } from "./details.js";
+import { detailsOf, planOf, type ContextUsage, type Count, type PlanLimit } from "./details.js";
 import { descendants } from "./family.js";
-import { barCells, EMPTY } from "./graphics.js";
+import { FULL, PACE, paceCell, ROUND_END, ROUND_START, splitCells } from "./graphics.js";
 import { createSessionUsage, type EarlierReader } from "./session-usage.js";
 import type { Prices } from "./session.js";
+import type { QuotaState } from "./types.js";
 
 /** What OpenCode gives a large dialog, with its margins. */
 const MAX_WIDTH = 88;
 const PADDING = 2;
 /** Between two columns of numbers. */
 const GAP = 4;
-/** The columns of a part of the context: its name, its tokens and its share. The bar takes what is left. */
-const PART = { name: 18, tokens: 10, share: 6, gap: 2 };
-const MIN_BAR = 4;
+/** The columns of a share, with the space before it. */
+const SHARE = 7;
+/** The color of a part of the context, in the bar and beside its name. */
+const SWATCH = "\u25a0";
 /** The rows of the title and of the margins, inside and outside the dialog. */
 const AROUND = 10;
 /** What changes the context of a session. */
 const CHANGES = new Set(["session.step.ended", "session.compaction.ended", "session.revert.committed", "session.model.selected"]);
 
 /** Everything about a session's tokens, over the conversation. Esc closes it, and OpenCode takes care of that. */
-export function SessionDialog(props: { sessionID: string; prices: Prices; fullTokens: boolean; earlierOf: EarlierReader }) {
+export function SessionDialog(props: {
+  sessionID: string;
+  prices: Prices;
+  fullTokens: boolean;
+  earlierOf: EarlierReader;
+  /** The limits of the session's provider, when it tells them. */
+  limits?: QuotaState | null;
+  now: number;
+}) {
   const context = usePlugin();
   const { session: sessions } = context.data;
   const { modelName, usageOf } = createSessionUsage(props.earlierOf);
@@ -70,10 +80,19 @@ export function SessionDialog(props: { sessionID: string; prices: Prices; fullTo
     });
   });
 
+  const plan = createMemo(() => planOf(props.limits, props.now));
+  const planName = createMemo(() => plan()?.plan);
+  /** Made once, because its colors flow. The symbol and a space come before the name. */
+  const badge = createMemo(() => {
+    const name = planName();
+    if (!name) return undefined;
+    return { columns: columnsOf(name) + 2, node: <PlanName plan={name} isClaude={props.limits?.name === "Claude"} /> };
+  });
+
   const screen = useTerminalDimensions();
   const width = () => Math.max(30, Math.min(MAX_WIDTH, screen().width - 2) - 2 * PADDING);
   const isWide = () => width() >= 60;
-  const barWidth = () => width() - PART.name - PART.tokens - PART.share - 3 * PART.gap;
+  const columnWidth = () => (isWide() ? Math.floor((width() - GAP) / 2) : width());
   const subtitle = () => {
     const session = sessions.get(props.sessionID);
     return [session?.title, session?.model && modelName(session.model)].filter(Boolean).join(" \u00b7 ");
@@ -98,56 +117,123 @@ export function SessionDialog(props: { sessionID: string; prices: Prices; fullTo
     ],
   }));
 
-  function Section(section: { title: string; note?: string; children: JSX.Element }) {
+  const accent = () => context.theme.hue.accent[200];
+  const line = () => mix(context.theme.background.raised.max, theme().muted, 0.45);
+
+  /** A title, sometimes with a badge, a thin line and a note. */
+  function Section(section: { title: string; badge?: { columns: number; node: JSX.Element }; note?: string; children: JSX.Element }) {
+    const rule = () => {
+      const texts = [columnsOf(section.title), section.badge?.columns ?? 0, columnsOf(section.note ?? "")].filter(Boolean);
+      return "\u2500".repeat(Math.max(0, texts.reduce((room, columns) => room - columns - 1, width())));
+    };
     return (
       <box flexDirection="column">
-        <Row
-          left={
-            <text fg={theme().base}>
-              <b>{section.title}</b>
-            </text>
-          }
-          right={<text fg={label()}>{section.note ?? ""}</text>}
-        />
+        <box flexDirection="row" gap={1}>
+          <text fg={accent()}>
+            <b>{section.title}</b>
+          </text>
+          {section.badge?.node}
+          <text fg={line()}>{rule()}</text>
+          <Show when={section.note}>{(note) => <text fg={label()}>{note()}</text>}</Show>
+        </box>
         {section.children}
       </box>
     );
   }
 
-  /** Rows of a name and its value, in two columns when there is room. */
-  function Numbers(numbers: { rows: Detail[] }) {
-    const column = () => (isWide() ? Math.floor((width() - GAP) / 2) : width());
+  /** Two columns, read from top to bottom, or one when there is no room. */
+  function Columns<T>(list: { rows: readonly T[]; children: (row: T, index: number) => JSX.Element }) {
     const lines = createMemo(() => {
-      const { rows } = numbers;
+      const rows = list.rows.map((row, index) => ({ row, index }));
       if (!isWide()) return rows.map((row) => [row]);
       const half = Math.ceil(rows.length / 2);
       return rows.slice(0, half).map((row, index) => [row, ...rows.slice(half + index, half + index + 1)]);
     });
     return (
       <For each={lines()}>
-        {(line) => (
+        {(cells) => (
           <box flexDirection="row" gap={GAP}>
-            <For each={line}>
-              {(row) => (
-                <box width={column()}>
-                  <Row left={<text fg={label()}>{row.label}</text>} right={<text fg={theme().base}>{row.value}</text>} />
-                </box>
-              )}
-            </For>
+            <For each={cells}>{({ row, index }) => <box width={columnWidth()}>{list.children(row, index)}</box>}</For>
           </box>
         )}
       </For>
     );
   }
 
-  function PartBar(bar: { percent: number }) {
-    const track = () => mix(context.theme.background.raised.max, theme().muted, 0.12);
+  function Counts(counts: { rows: readonly Count[] }) {
     return (
-      <text bg={track()} fg={context.theme.hue.accent[500]}>
-        {barCells(bar.percent, barWidth())
-          .map((cell) => (cell === EMPTY ? " " : cell))
-          .join("")}
+      <Columns rows={counts.rows}>
+        {(row) => {
+          const color = () => kindColor(context.theme, row.kind);
+          return (
+            <Row
+              left={
+                <text fg={label()}>
+                  <span style={{ fg: color() }}>{ICONS[row.kind]}</span>
+                  {` ${row.label}`}
+                </text>
+              }
+              right={
+                <text fg={color()}>
+                  <Show when={row.kind === "total" || row.kind === "cost"} fallback={row.value}>
+                    <b>{row.value}</b>
+                  </Show>
+                </text>
+              }
+            />
+          );
+        }}
+      </Columns>
+    );
+  }
+
+  /** One bar for all the parts of the context, each in its color. */
+  function PartsBar() {
+    const cells = createMemo(() => {
+      const isRound = context.options["rounded"] !== false;
+      const colors = splitCells(details().parts.map((part) => part.percent), width()).flatMap((count, index) =>
+        Array.from({ length: count }, () => seriesColor(context.theme, index)),
+      );
+      return colors.map((color, index) => ({
+        color,
+        text: isRound && index === 0 ? ROUND_START : isRound && index === colors.length - 1 ? ROUND_END : FULL,
+      }));
+    });
+    return (
+      <text>
+        <Index each={cells()}>{(cell) => <span style={{ fg: cell().color }}>{cell().text}</span>}</Index>
       </text>
+    );
+  }
+
+  function Limit(limit: { of: PlanLimit }) {
+    const { feedback } = theme();
+    const { row, label: name, value, left, gone, isFast } = limit.of;
+    const goneText = () => (
+      <text fg={label()}>
+        <span style={{ fg: theme().base }}>{PACE}</span>
+        {` ${gone}`}
+      </text>
+    );
+    return (
+      <box flexDirection="column">
+        <Row
+          left={<text fg={theme().base}>{truncateEnd(name, width() - columnsOf(value) - 2)}</text>}
+          right={
+            <text fg={percentColor(context.theme, row)}>
+              <b>{value}</b>
+            </text>
+          }
+        />
+        <Show when={left}>
+          <LimitBar percent={row.percent!} pace={paceCell(row.resetsAt, row.windowMs, props.now, width())} width={width()} />
+          <Row
+            left={<text fg={isFast ? feedback.warning.base : feedback.success.base}>{truncateEnd(left, width())}</text>}
+            right={<Show when={gone && isWide()}>{goneText()}</Show>}
+          />
+          <Show when={gone && !isWide()}>{goneText()}</Show>
+        </Show>
+      </box>
     );
   }
 
@@ -160,6 +246,7 @@ export function SessionDialog(props: { sessionID: string; prices: Prices; fullTo
         <Row
           left={
             <text fg={theme().base}>
+              <span style={{ fg: accent() }}>{"\u25cf "}</span>
               <b>Session</b>
             </text>
           }
@@ -178,6 +265,14 @@ export function SessionDialog(props: { sessionID: string; prices: Prices; fullTo
         scrollbarOptions={{ visible: false }}
       >
         <box flexDirection="column" gap={1}>
+          <Show when={plan()}>
+            {(known) => (
+              <Section title={known().title} badge={badge()}>
+                <For each={known().limits}>{(limit) => <Limit of={limit} />}</For>
+                <Show when={known().error}>{(error) => <text fg={theme().feedback.warning.base}>{error()}</text>}</Show>
+              </Section>
+            )}
+          </Show>
           <Show when={details().context}>
             {(full) => (
               <Section title="Context" note={full().note}>
@@ -197,25 +292,30 @@ export function SessionDialog(props: { sessionID: string; prices: Prices; fullTo
           </Show>
           <Show when={details().parts.length > 0}>
             <Section title="What fills it" note="estimated by OpenCode">
-              <For each={details().parts}>
-                {(part) => (
-                  <box flexDirection="row" justifyContent="space-between">
-                    <text fg={label()}>{truncateEnd(part.label, PART.name).padEnd(PART.name)}</text>
-                    <Show when={barWidth() >= MIN_BAR}>
-                      <PartBar percent={part.percent} />
-                    </Show>
-                    <text>
-                      <span style={{ fg: theme().base }}>{part.value.padStart(PART.tokens)}</span>
-                      <span style={{ fg: label() }}>{part.share.padStart(PART.gap + PART.share)}</span>
-                    </text>
-                  </box>
+              <PartsBar />
+              <Columns rows={details().parts}>
+                {(part, index) => (
+                  <Row
+                    left={
+                      <text fg={label()}>
+                        <span style={{ fg: seriesColor(context.theme, index) }}>{SWATCH}</span>
+                        {` ${truncateEnd(part.label, columnWidth() - columnsOf(part.value) - SHARE - 3)}`}
+                      </text>
+                    }
+                    right={
+                      <text>
+                        <span style={{ fg: theme().base }}>{part.value}</span>
+                        <span style={{ fg: label() }}>{part.share.padStart(SHARE)}</span>
+                      </text>
+                    }
+                  />
                 )}
-              </For>
+              </Columns>
             </Section>
           </Show>
           <Show when={details().last.length > 0}>
             <Section title="Last request">
-              <Numbers rows={details().last} />
+              <Counts rows={details().last} />
             </Section>
           </Show>
           <Show when={answer() === undefined}>
@@ -225,17 +325,23 @@ export function SessionDialog(props: { sessionID: string; prices: Prices; fullTo
             <text fg={label()}>This version of OpenCode doesn't tell what fills the context</text>
           </Show>
           <Section title="Whole session">
-            <Numbers rows={details().session} />
+            <Counts rows={details().session} />
           </Section>
           <Show when={details().models.length > 0}>
             <Section title="By model">
               <For each={details().models}>
                 {(model) => {
-                  const right = () => [model.tokens, model.value].filter(Boolean).join(" \u00b7 ");
+                  const cost = () => (model.value ? ` \u00b7 ${model.value}` : "");
+                  const room = () => width() - columnsOf(model.tokens + cost()) - 2;
                   return (
                     <Row
-                      left={<text fg={label()}>{truncateEnd(model.label, width() - columnsOf(right()) - 2)}</text>}
-                      right={<text fg={theme().base}>{right()}</text>}
+                      left={<text fg={theme().base}>{truncateEnd(model.label, room())}</text>}
+                      right={
+                        <text fg={label()}>
+                          {model.tokens}
+                          <span style={{ fg: theme().feedback.success.base }}>{cost()}</span>
+                        </text>
+                      }
                     />
                   );
                 }}

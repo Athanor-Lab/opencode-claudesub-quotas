@@ -119,7 +119,14 @@ export default Plugin.define({
     const earlierOf = createEarlierReader(context.client.message);
     function showDetails(sessionID: string): void {
       context.ui.dialog.show(() => (
-        <SessionDialog sessionID={sessionID} prices={prices()} fullTokens={fullTokens() === true} earlierOf={earlierOf} />
+        <SessionDialog
+          sessionID={sessionID}
+          prices={prices()}
+          fullTokens={fullTokens() === true}
+          earlierOf={earlierOf}
+          limits={states()[providerOf(sessionID) ?? ""]}
+          now={now()}
+        />
       ));
       context.ui.dialog.set({ size: "large", centered: true });
     }

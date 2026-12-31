@@ -182,6 +182,7 @@ function agentState(agent, isRunning, hasRunningAgents, lastPromptMs) {
 
 // src/format.ts
 var OLD_MS = 5 * 60000;
+var RECENT_MS = 10 * 60000;
 function formatNumber(value) {
   return group(String(value));
 }
@@ -224,7 +225,7 @@ function errorText({ name, error }) {
     case "no_credentials":
       return isClaude ? "Not signed in: claude auth login" : "Not signed in: use /connect";
     case "expired":
-      return isClaude ? "Login expired: run claude once" : `${name} refused the login`;
+      return isClaude ? "Signed out: claude auth login" : `${name} refused the login`;
     case "rate_limited":
       return "Rate limited, retrying later";
     case "network":
@@ -238,6 +239,10 @@ function errorText({ name, error }) {
     default:
       return `HTTP ${error.slice("http_".length)} from ${service}`;
   }
+}
+function errorOf({ error, fetchedAtMs }, nowMs) {
+  const isRecent = fetchedAtMs !== null && nowMs - fetchedAtMs < RECENT_MS;
+  return error === "rate_limited" && isRecent ? null : error;
 }
 function planTitle({ name, fetchedAtMs }, nowMs) {
   const ageMs = fetchedAtMs === null ? 0 : nowMs - fetchedAtMs;
@@ -281,6 +286,24 @@ function formatResetDay(resetsAt) {
   if (Number.isNaN(time.getTime()))
     return "--";
   return `${WEEKDAYS[time.getDay()]} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
+}
+
+// src/graphics.ts
+var MAX_REPLIES = 33;
+var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+function goneShare(resetsAt, windowMs, nowMs) {
+  const leftMs = resetsAt === null || !windowMs ? NaN : new Date(resetsAt).getTime() - nowMs;
+  return Number.isFinite(leftMs) ? Math.max(0, Math.min(1, 1 - leftMs / windowMs)) : null;
+}
+function paceCell(resetsAt, windowMs, nowMs, width) {
+  const gone = goneShare(resetsAt, windowMs, nowMs);
+  if (gone === null)
+    return null;
+  return Math.max(1, Math.min(width - 2, Math.floor(gone * width)));
+}
+function effortDots(effort) {
+  const level = EFFORTS.indexOf(effort) + 1;
+  return level === 0 ? null : "●".repeat(level) + "○".repeat(EFFORTS.length - level);
 }
 
 // src/session.ts
@@ -371,15 +394,15 @@ function detailsOf(input) {
   return {
     ...contextOf(context, count),
     session: [
-      { label: "Input", value: count(totals.input) },
-      { label: "Output", value: count(totals.output - reasoning) },
-      { label: "Reasoning", value: count(reasoning) },
-      { label: "Cache write", value: count(totals.cacheWrite) },
-      { label: "Total", value: count(newTokens(totals)) },
-      { label: "Cache read", value: count(totals.cacheRead) },
-      { label: "Cache hits", value: hits(totals) },
-      ...cost ? [{ label: cost.estimated ? "List price" : "Cost", value: costText(cost) }] : [],
-      ...subagents.count > 0 ? [{ label: subagents.count === 1 ? "In 1 subagent" : `In ${subagents.count} subagents`, value: count(below) }] : []
+      { kind: "input", label: "Input", value: count(totals.input) },
+      { kind: "output", label: "Output", value: count(totals.output - reasoning) },
+      { kind: "reasoning", label: "Reasoning", value: count(reasoning) },
+      { kind: "cacheWrite", label: "Cache write", value: count(totals.cacheWrite) },
+      { kind: "total", label: "Total", value: count(newTokens(totals)) },
+      { kind: "cacheRead", label: "Cache read", value: count(totals.cacheRead) },
+      { kind: "hits", label: "Cache hits", value: hits(totals) },
+      ...cost ? [{ kind: "cost", label: cost.estimated ? "List price" : "Cost", value: costText(cost) }] : [],
+      ...subagents.count > 0 ? [{ kind: "subagents", label: subagents.count === 1 ? "In 1 subagent" : `In ${subagents.count} subagents`, value: count(below) }] : []
     ],
     models: modelsOf(usage, prices, count)
   };
@@ -409,12 +432,12 @@ function contextOf(context, count) {
       note: notes.join(" · ")
     },
     last: [
-      { label: "Input", value: count(last.input) },
-      { label: "Output", value: count(lastOutput) },
-      { label: "Reasoning", value: count(lastReasoning) },
-      { label: "Cache write", value: count(last.cacheWrite) },
-      { label: "Cache read", value: count(last.cacheRead) },
-      { label: "Cache hits", value: hits(last) }
+      { kind: "input", label: "Input", value: count(last.input) },
+      { kind: "output", label: "Output", value: count(lastOutput) },
+      { kind: "reasoning", label: "Reasoning", value: count(lastReasoning) },
+      { kind: "cacheWrite", label: "Cache write", value: count(last.cacheWrite) },
+      { kind: "cacheRead", label: "Cache read", value: count(last.cacheRead) },
+      { kind: "hits", label: "Cache hits", value: hits(last) }
     ],
     parts: [...sizes].filter(([, tokens]) => tokens > 0).sort(([, left], [, right]) => right - left).map(([label, tokens]) => ({
       label,
@@ -422,6 +445,34 @@ function contextOf(context, count) {
       percent: tokens / estimated * 100,
       share: shareOf(tokens, estimated)
     }))
+  };
+}
+function planOf(state, now) {
+  if (!state)
+    return null;
+  const error = errorOf(state, now);
+  const { name, age } = planTitle(state, now);
+  return {
+    title: name + age,
+    plan: state.plan,
+    limits: state.rows.map((row) => limitOf(row, now)),
+    error: error && errorText({ name: state.name, error })
+  };
+}
+function limitOf(row, now) {
+  const { percent, resetsAt, amount } = row;
+  const value = percent === null ? amount ? formatAmount(amount) : "" : formatPercent(percent);
+  if (percent === null || isUnusedModel(row))
+    return { row, label: row.label, value, left: "", gone: "", isFast: false };
+  const gone = goneShare(resetsAt, row.windowMs, now);
+  const reset = resetsAt && `resets in ${formatResetCountdown(resetsAt, now)} (${formatResetDay(resetsAt)})`;
+  return {
+    row,
+    label: row.label,
+    value,
+    left: [`${formatPercent(100 - percent)} left`, reset].filter(Boolean).join(" · "),
+    gone: gone === null ? "" : `${formatPercent(gone * 100)} of the time is gone`,
+    isFast: gone !== null && percent >= 10 && percent > gone * 100
   };
 }
 function modelsOf(usage, prices, count) {
@@ -450,21 +501,6 @@ function shareOf(value, total) {
   return `${Math.min(99.9, Math.round(percent * 10) / 10).toFixed(1)}%`;
 }
 
-// src/graphics.ts
-var MAX_REPLIES = 33;
-var EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-function paceCell(resetsAt, windowMs, nowMs, width) {
-  const leftMs = resetsAt === null || !windowMs ? NaN : new Date(resetsAt).getTime() - nowMs;
-  if (!Number.isFinite(leftMs))
-    return null;
-  const gone = Math.max(0, Math.min(1, 1 - leftMs / windowMs));
-  return Math.max(1, Math.min(width - 2, Math.floor(gone * width)));
-}
-function effortDots(effort) {
-  const level = EFFORTS.indexOf(effort) + 1;
-  return level === 0 ? null : "●".repeat(level) + "○".repeat(EFFORTS.length - level);
-}
-
 // src/round.ts
 var SLACK_MS = 250;
 function lastRound(time, seen, nowMs) {
@@ -482,7 +518,6 @@ function roundTokens(messages, { startMs }, isAll = false) {
 var MAX_TOOLS = 3;
 var SPEED_SLOTS = 18;
 var PATH_CHARS = 30;
-var RECENT_MS = 10 * 60000;
 var BAR_WIDTH = 249;
 function effortOf(model) {
   return model?.variant && model.variant !== "default" ? model.variant : null;
@@ -521,7 +556,7 @@ function sessionCard(store, modelName) {
     longestReply: `max ${formatTokens(Math.max(0, ...replies), store.fullTokens())}`
   };
 }
-function sessionDetails(store, modelName) {
+function sessionDetails(store, modelName, now) {
   const root = store.routed();
   const session = root ? store.session(root) : undefined;
   if (!root || !session)
@@ -530,6 +565,8 @@ function sessionDetails(store, modelName) {
   const below = store.descendants(root);
   const model = store.model(root);
   const context = store.context();
+  const limits = store.limits();
+  const plan = planOf(limits, now);
   return {
     ...detailsOf({
       context: context ?? null,
@@ -539,7 +576,8 @@ function sessionDetails(store, modelName) {
       fullTokens: store.fullTokens()
     }),
     subtitle: [session.title, model && modelName(model)].filter(Boolean).join(" · "),
-    state: context === undefined ? "loading" : context === null ? "missing" : "known"
+    state: context === undefined ? "loading" : context === null ? "missing" : "known",
+    plan: plan && { ...plan, isClaude: limits?.name === "Claude" }
   };
 }
 function activityLines(store, now) {
@@ -647,8 +685,7 @@ function relative(store, id, path) {
 function planCard(state, now) {
   const [first, ...others] = state.rows.filter((row) => row.percent !== null);
   const shared = first?.resetsAt && others.every((row) => row.resetsAt === first.resetsAt) ? first.resetsAt : null;
-  const recent = state.fetchedAtMs !== null && now - state.fetchedAtMs < RECENT_MS;
-  const reason = state.error === "rate_limited" && recent ? null : state.error;
+  const reason = errorOf(state, now);
   const title = planTitle(state, now);
   return {
     title: title.name,
@@ -1119,11 +1156,35 @@ var HINT = { size: 11, color: "text-weaker", tabular: true, noWrap: true };
 var ASIDE = { ...VALUE, color: "text-weaker" };
 var FILL = { grow: 1, shrink: true, minW: 0, truncate: true };
 var BAR_HEIGHT = 6;
+var DETAIL_BAR = 8;
 var PACE_MARK = { w: 2, h: BAR_HEIGHT + 4, radius: 1, fill: "text-strong" };
 var SEVERITY = {
   normal: { tone: "success", color: "text-strong" },
   warning: { tone: "warning", color: "status-warning" },
   critical: { tone: "danger", color: "status-danger" }
+};
+var [ORANGE2, PURPLE, BLUE2, YELLOW, RED, GREEN2, PINK, CYAN] = [
+  "#f59e42",
+  "#a78bfa",
+  "#60a5fa",
+  "#eab308",
+  "#f87171",
+  "#4ade80",
+  "#f472b6",
+  "#22d3ee"
+];
+var SERIES = [ORANGE2, PURPLE, BLUE2, YELLOW, RED, GREEN2, PINK, CYAN, "#a8a29e", "#c08457", "#818cf8", "#2dd4bf", "#facc15"];
+var seriesColor = (index) => SERIES[index % SERIES.length];
+var COUNTS = {
+  input: { mark: BLUE2, color: "status-info" },
+  output: { mark: PURPLE, color: "text-base" },
+  reasoning: { mark: PINK, color: "text-base" },
+  cacheWrite: { mark: YELLOW, color: "status-warning" },
+  total: { mark: "text-strong", color: "text-strong" },
+  cacheRead: { mark: "text-weaker", color: "text-weak" },
+  hits: { mark: GREEN2, color: "status-success" },
+  cost: { mark: GREEN2, color: "status-success" },
+  subagents: { mark: "text-weaker", color: "text-weak" }
 };
 function createView(ui) {
   const row = (children, props = {}) => ui.row({ w: "full", gap: 8, align: "center", ...props }, children);
@@ -1185,50 +1246,87 @@ function createView(ui) {
       onPress: onDetails
     });
   }
-  function details(data) {
-    const section = (title, note, children) => ui.col({ key: title, w: "full", gap: 6 }, [
+  const dot = (fill) => ui.col({ w: 8, h: 8, radius: 4, fill });
+  const badgeOf = (plan, isClaude) => {
+    const style = isClaude ? planStyle(plan, "dark") : null;
+    return ui.badge({ text: style ? `${style.symbol} ${plan}` : plan, variant: "accent" });
+  };
+  function markedBar(label, percent, tone, at) {
+    return ui.box({ w: "full", h: DETAIL_BAR }, [
+      ui.progressBar({ w: "full", value: percent, max: 100, height: DETAIL_BAR, tone, label }),
+      ...at === null || at >= 1 ? [] : [
+        ui.row({ pin: { left: 0, right: 0, top: -2 } }, [
+          ui.col({ key: "before", grow: at, minW: 0 }),
+          ui.col({ ...PACE_MARK, key: "mark", h: DETAIL_BAR + 4 }),
+          ui.col({ key: "after", grow: 1 - at, minW: 0 })
+        ])
+      ]
+    ]);
+  }
+  function details(data, now) {
+    const section = (title, note, children, extra = []) => ui.col({ key: title, w: "full", gap: 7 }, [
       row([
-        ui.text(title, { size: 13, weight: "medium", color: "text-strong", ...FILL }),
+        ui.text(title, { size: 13, weight: "semibold", color: "text-strong", noWrap: true }),
+        ...extra,
+        ui.col({ grow: 1, minW: 0, h: 1, fill: "border-weak" }),
         ...note ? [ui.text(note, HINT)] : []
       ]),
       ...children
     ]);
-    const numbers = (rows) => {
+    const columns = (rows) => {
       const half = Math.ceil(rows.length / 2);
-      const column = (part) => ui.col({ w: "47%", gap: 4 }, part.map((item) => pair(item.label, item.value)));
+      const column = (part) => ui.col({ w: "47%", gap: 5 }, part);
       return ui.row({ w: "full", justify: "between", align: "start" }, [column(rows.slice(0, half)), column(rows.slice(half))]);
     };
-    const { context } = data;
-    const body = ui.col({ w: "full", gap: 18, px: 16, pt: 4, pb: 20 }, [
+    const counts = (rows) => columns(rows.map(({ kind, label, value }) => {
+      const weight = kind === "total" || kind === "cost" ? { weight: "semibold" } : {};
+      const { mark, color } = COUNTS[kind];
+      return row([dot(mark), ui.text(label, { ...LABEL, ...FILL }), ui.text(value, { ...VALUE, ...weight, color })]);
+    }));
+    const limitOf = ({ row: limit, label, value, left, gone, isFast }) => ui.col({ key: label, w: "full", gap: 5 }, [
+      pair(label, value, VALUE, { ...VALUE, weight: "semibold", color: SEVERITY[limit.severity].color }),
+      ...left ? [
+        markedBar(label, limit.percent, SEVERITY[limit.severity].tone, goneShare(limit.resetsAt, limit.windowMs, now)),
+        pair(left, gone, { ...HINT, color: isFast ? "status-warning" : "status-success" }, HINT)
+      ] : []
+    ]);
+    const { context, plan } = data;
+    const body = ui.col({ w: "full", gap: 20, px: 16, pt: 4, pb: 20 }, [
+      ...plan ? [
+        section(plan.title, "", [
+          ...plan.limits.map(limitOf),
+          ...plan.error ? [ui.text(plan.error, { size: 12, color: "status-warning", wrap: true })] : []
+        ], plan.plan ? [badgeOf(plan.plan, plan.isClaude)] : [])
+      ] : [],
       ...context ? [
         section("Context", context.note, [
           pair(context.value, context.share, VALUE, { ...VALUE, weight: "semibold", color: "text-strong" }),
           ...context.percent === null ? [] : [
-            ui.progressBar({
-              w: "full",
-              value: context.percent,
-              max: 100,
-              height: BAR_HEIGHT,
-              tone: context.compactsAt !== null && context.percent >= context.compactsAt * 0.9 ? "warning" : "success",
-              label: "Context"
-            })
+            markedBar("Context", context.percent, context.compactsAt !== null && context.percent >= context.compactsAt * 0.9 ? "warning" : "success", context.compactsAt === null ? null : context.compactsAt / 100)
           ]
         ])
       ] : [],
       ...data.parts.length ? [
-        section("What fills it", "estimated by OpenCode", data.parts.map((part) => row([
-          ui.text(part.label, { ...LABEL, w: 130 }),
-          ui.progressBar({ grow: 1, value: part.percent, max: 100, height: BAR_HEIGHT, tone: "accent", label: part.label }),
-          ui.text(part.value, { ...VALUE, w: 72, textAlign: "end" }),
-          ui.text(part.share, { ...ASIDE, w: 44, textAlign: "end" })
-        ], { key: part.label })))
+        section("What fills it", "estimated by OpenCode", [
+          ui.row({ w: "full", h: DETAIL_BAR, clip: DETAIL_BAR / 2, gap: 1 }, data.parts.map((part, index) => ui.col({ key: part.label, grow: part.percent, minW: 1, h: DETAIL_BAR, fill: seriesColor(index) }))),
+          columns(data.parts.map((part, index) => row([
+            dot(seriesColor(index)),
+            ui.text(part.label, { ...LABEL, ...FILL }),
+            ui.text(part.value, VALUE),
+            ui.text(part.share, { ...ASIDE, w: 40, textAlign: "end" })
+          ])))
+        ])
       ] : [],
-      ...data.last.length ? [section("Last request", "", [numbers(data.last)])] : [],
+      ...data.last.length ? [section("Last request", "", [counts(data.last)])] : [],
       ...data.state === "loading" ? [row([ui.loader({ size: 12 }), ui.text("Reading the context…", LABEL)])] : [],
       ...data.state === "missing" ? [ui.text("This version of OpenCode doesn't tell what fills the context", LABEL)] : [],
-      section("Whole session", "", [numbers(data.session)]),
+      section("Whole session", "", [counts(data.session)]),
       ...data.models.length ? [
-        section("By model", "", data.models.map((model) => pair(model.label, [model.tokens, model.value].filter(Boolean).join(" · "))))
+        section("By model", "", data.models.map((model) => row([
+          ui.text(model.label, { ...VALUE, ...FILL }),
+          ui.text(model.tokens, ASIDE),
+          ...model.value ? [ui.text(model.value, { ...VALUE, color: "status-success" })] : []
+        ])))
       ] : []
     ]);
     return ui.col({ w: "full", shrink: true, minH: 0 }, [
@@ -1279,8 +1377,7 @@ function createView(ui) {
     }, [head, ...below]);
   }
   function planCard(data) {
-    const style = data.plan && data.isClaude ? planStyle(data.plan, "dark") : null;
-    const badge = data.plan ? ui.badge({ text: style ? `${style.symbol} ${data.plan}` : data.plan, variant: "accent" }) : undefined;
+    const badge = data.plan ? badgeOf(data.plan, data.isClaude) : undefined;
     return card(data.title, [
       ...data.rows.map((item) => ui.col({ key: item.label, w: "full", gap: 4 }, [
         pair(item.label, item.value, LABEL, { ...VALUE, weight: "semibold", color: SEVERITY[item.severity].color }),
@@ -1421,8 +1518,8 @@ module.exports = plugin.defineWindow((ctx) => {
     title: "Session",
     size: "tall",
     render: (view) => view.Memo("details", `${store.routed()}:${changed.Version()}`, () => {
-      const data = sessionDetails(store, modelName);
-      return data ? details(data) : ui.col({});
+      const data = sessionDetails(store, modelName, Date.now());
+      return data ? details(data, Date.now()) : ui.col({});
     })
   });
   ctx.AddSlot({

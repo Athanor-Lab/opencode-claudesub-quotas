@@ -25,9 +25,9 @@ The same three cards live in the terminal's sidebar:
 
 <img src="https://raw.githubusercontent.com/Athanor-Lab/opencode-gauges/master/assets/terminal.png" alt="The Session, Activity and Claude plan cards in the terminal" width="900">
 
-**Click the Session card** and it opens up: how full the context is, what fills it, the last request, and what each model used.
+**Click the Session card** and it opens up: what is left of your plan, how full the context is, what fills it, the last request, and what each model used.
 
-<img src="https://raw.githubusercontent.com/Athanor-Lab/opencode-gauges/master/assets/details.png" alt="The session's details: the context with its parts, the last request, the whole session and each model" width="700">
+<img src="https://raw.githubusercontent.com/Athanor-Lab/opencode-gauges/master/assets/details.png" alt="The session's details: the plan's limits, the context with its parts in color, the last request, the whole session and each model" width="700">
 
 ## Install
 
@@ -55,7 +55,7 @@ The card follows the model of the session: change model, and it shows that provi
 ## Your keys stay yours
 
 - A saved sign-in is sent only to the provider it belongs to, over HTTPS.
-- For Claude, it reads the login that Claude Code saved on your computer, and never changes it.
+- For Claude, it reads the login that Claude Code saved on your computer, and never changes it. When it expires, Claude Code itself renews it, and you don't have to do anything.
 - The cards receive names, percentages and amounts, never a key.
 - There is no telemetry, and no server in between.
 

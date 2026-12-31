@@ -1,12 +1,15 @@
 /** @jsxImportSource @opentui/solid */
+import { RGBA } from "@opentui/core";
 import { expect, test } from "bun:test";
-import { createContext, draw, tokens, type PretendedContext } from "./test-sidebar.js";
+import { createContext, draw, THEME, tokens, type PretendedContext } from "./test-sidebar.js";
 import { SessionCard } from "./cards.js";
 import { createEarlierReader } from "./models-reader.js";
 import { SessionDialog } from "./session-dialog.js";
 import { parsePrices } from "./session.js";
+import type { QuotaState } from "./types.js";
 
 const PRICES = parsePrices("claude-opus-5-6\t0.000004\t0.00002\t0.000005\t2E-7");
+const NOW = Date.parse("2026-12-31T19:00:00Z");
 const answer = (measured = 111_515) => ({
   compactionCount: 1,
   estimatedTotal: 110_000,
@@ -26,12 +29,21 @@ function prepare(): PretendedContext {
 }
 
 /** In a terminal of the given width. OpenCode's large dialog takes 88 columns, or all of them but two. */
-async function open(context: PretendedContext, terminal = 120, fullTokens = true) {
+async function open(context: PretendedContext, terminal = 120, fullTokens = true, limits: QuotaState | null = null) {
   const width = Math.min(88, terminal - 2);
   const earlierOf = createEarlierReader(context.context.client.message as never);
   const drawn = await draw(
     context,
-    () => <SessionDialog sessionID="main" prices={PRICES} fullTokens={fullTokens} earlierOf={earlierOf} />,
+    () => (
+      <SessionDialog
+        sessionID="main"
+        prices={PRICES}
+        fullTokens={fullTokens}
+        earlierOf={earlierOf}
+        limits={limits}
+        now={NOW}
+      />
+    ),
     width,
     terminal,
   );
@@ -55,28 +67,80 @@ test("shows the context, what fills it, the last request and the whole session",
   const row = (start: string) => text.find((line) => line.trim().startsWith(start))?.trim().replace(/ {2,}/g, "  ");
   expect(asked).toEqual([{ sessionID: "main", topItems: 1 }]);
   expect(row("Fix the reconnect")).toBe("Fix the reconnect \u00b7 Claude Opus 5.6");
-  expect(row("Context")).toBe("Context  compacts at 340,000 \u00b7 compacted once");
+  expect(row("Context")).toMatch(/^Context \u2500+ compacts at 340,000 \u00b7 compacted once$/);
   expect(row("111,515")).toBe("111,515 / 400,000  27.9%");
-  expect(row("Messages")).toMatch(/^Messages .* ~77,000 +70\.0%$/);
-  expect(row("Shell")).toMatch(/^Shell .* ~33,000 +30\.0%$/);
-  expect(row("Reasoning")).toBe("Reasoning  1,467  Cache hits  98.3%");
+  expect(row("\u25a0 Messages")).toBe("\u25a0 Messages  ~77,000  70.0%  \u25a0 Shell  ~33,000  30.0%");
+  expect(row("\u25cb Reasoning")).toBe("\u25cb Reasoning  1,467  % Cache hits  98.3%");
   // The subagent is in it.
-  expect(text.filter((line) => line.trim().startsWith("Input")).at(-1)?.trim().replace(/ {2,}/g, "  ")).toBe(
-    "Input  1,200  Cache read  90,000",
+  expect(text.filter((line) => line.trim().startsWith("\u2191 Input")).at(-1)?.trim().replace(/ {2,}/g, "  ")).toBe(
+    "\u2191 Input  1,200  \u25c7 Cache read  90,000",
   );
   expect(row("Claude Opus 5.6")).toBe("Claude Opus 5.6  6,800 tokens \u00b7 \u2248 $0.07");
   expect(text.join("\n")).not.toContain("Reading the context");
+});
+
+const hours = (count: number) => new Date(NOW + count * 3_600_000).toISOString();
+const WEEK = { label: "Weekly \u00b7 all models", windowMs: 7 * 24 * 3_600_000, severity: "normal" } as const;
+const limits = (percent: number): QuotaState => ({
+  name: "Claude",
+  plan: "Ultra",
+  fetchedAtMs: NOW,
+  error: null,
+  rows: [
+    { ...WEEK, id: "all", percent, resetsAt: hours(112) },
+    { ...WEEK, id: "one", label: "Weekly \u00b7 Fable", percent: 0, resetsAt: hours(112), isSingleModel: true },
+  ],
+});
+
+test("each part of the context has its color, in the bar and beside its name", async () => {
+  const context = prepare();
+  context.server.contextUsage = async () => answer();
+  const { lines, screen } = await open(context);
+  await lines();
+  const spans = screen.captureSpans().lines.map((line) => line.spans.filter((span) => span.text.trim()));
+  const names = spans.find((line) => line.some((span) => span.text.includes("Messages")))!;
+  const bar = spans[spans.indexOf(names) - 1]!;
+  const colors = names.filter((span) => span.text.startsWith("\u25a0")).map((span) => span.fg.toInts());
+  expect(colors).toHaveLength(2);
+  const cells = colors.map((color) =>
+    bar.filter((span) => span.fg.equals(RGBA.fromInts(...color))).reduce((sum, span) => sum + Bun.stringWidth(span.text), 0),
+  );
+  // 70% and 30% of 84 columns.
+  expect(cells).toEqual([59, 25]);
+});
+
+test("tells the week in words", async () => {
+  const day = `${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][new Date(hours(112)).getDay()]} `;
+  for (const [percent, color] of [
+    [23, THEME.text.feedback.success.base],
+    [60, THEME.text.feedback.warning.base],
+  ] as const) {
+    const { lines, styleOf } = await open(prepare(), 120, true, limits(percent));
+    const text = (await lines()).map((line) => line.trim().replace(/ {2,}/g, "  "));
+    const from = text.findIndex((line) => line.startsWith("Claude plan"));
+    expect(text[from]).toMatch(/^Claude plan \u2726 Ultra \u2500+$/);
+    expect(text[from + 1]).toBe(`Weekly \u00b7 all models  ${percent}%`);
+    expect(text[from + 3]).toStartWith(`${100 - percent}% left \u00b7 resets in 4d 16h (${day}`);
+    expect(text[from + 3]).toEndWith("\u2502 33% of the time is gone");
+    expect(text[from + 4]).toBe("Weekly \u00b7 Fable  0%");
+    expect((await styleOf("% left"))!.fg).toEqual(color);
+  }
+});
+
+test("a provider that doesn't tell its limits has no plan", async () => {
+  const { lines } = await open(prepare());
+  expect((await lines()).join("\n")).not.toContain("plan");
 });
 
 test("no value is cut, also in a narrow terminal", async () => {
   for (const terminal of [120, 80, 60, 50]) {
     const context = prepare();
     context.server.contextUsage = async () => answer();
-    const { lines } = await open(context, terminal);
+    const { lines } = await open(context, terminal, true, limits(23));
     const text = await lines();
     // The margin at the right stays free.
     expect(Math.max(...text.map((line) => Bun.stringWidth(line)))).toBeLessThanOrEqual(Math.min(88, terminal - 2) - 2);
-    for (const value of ["27.9%", "~77,000", "70.0%", "107,520", "98.3%", "1,467", "90,000", "\u2248 $0.07"])
+    for (const value of ["27.9%", "~77,000", "70.0%", "107,520", "98.3%", "1,467", "90,000", "\u2248 $0.07", "77% left", "33% of the time is gone"])
       expect([terminal, value, text.join("\n").includes(value)]).toEqual([terminal, value, true]);
   }
 });
