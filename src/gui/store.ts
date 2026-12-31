@@ -76,6 +76,8 @@ interface Work {
 export function createStore(host: StoreHost) {
   const sessions = new Map<string, SessionInfo>();
   const running = new Set<string>();
+  /** Questions and permissions that wait for the user: their ID, and the session that asked. */
+  const questions = new Map<string, string>();
   /** Counts turns that started or ended, so a late answer doesn't undo them. */
   const turns = new Map<string, number>();
   /** The model that answered last, for sessions that never chose one. */
@@ -158,6 +160,14 @@ export function createStore(host: StoreHost) {
       if (turns.get(id) !== before.get(id)) continue;
       if (id in answer.data) running.add(id);
       else running.delete(id);
+    }
+  }
+
+  /** What a session that runs is asking, for a window that opens in the meantime. */
+  async function loadQuestions(id: string): Promise<void> {
+    for (const kind of ["form", "permission"]) {
+      const answer = await host.api.get<{ data: unknown }>(`/api/session/${id}/${kind}`);
+      if (Array.isArray(answer?.data)) for (const { id: question } of answer.data as Array<{ id: string }>) questions.set(question, id);
     }
   }
 
@@ -276,7 +286,7 @@ export function createStore(host: StoreHost) {
   /** The window shows another session, or none. */
   async function open(id: string | undefined, serverKey: string | undefined): Promise<void> {
     if (serverKey !== server) {
-      for (const map of [sessions, answered, prompts, replies, work, earlier, limits, turns, running]) map.clear();
+      for (const map of [sessions, answered, prompts, replies, work, earlier, limits, turns, running, questions]) map.clear();
       askedPrices = false;
       server = serverKey;
     }
@@ -293,6 +303,7 @@ export function createStore(host: StoreHost) {
     await Promise.all([loadDescendants(id), loadPrompt(id), loadReplies(id)]);
     followProvider();
     await loadRunning();
+    await Promise.all([id, ...descendants(id).map((agent) => agent.id)].filter((item) => running.has(item)).map(loadQuestions));
     host.changed();
     // The others left the card.
     const shown = descendants(id).filter((agent) => running.has(agent.id) || hasFailed(agent));
@@ -327,6 +338,7 @@ export function createStore(host: StoreHost) {
     const event = { type, data } as OpenCodeEvent;
     tracker.handle(event, host.now());
     const details = data as Partial<SessionInfo> & { sessionID?: string; assistantMessageID?: string };
+    if (type.startsWith("form.") || type.startsWith("permission.")) return handleQuestion(type, data);
     const id = details.sessionID;
     if (!id) return;
     const session = sessions.get(id);
@@ -400,6 +412,26 @@ export function createStore(host: StoreHost) {
     if (inFamily(id)) host.changed();
   }
 
+  function handleQuestion(type: string, data: unknown): void {
+    const { form, id, requestID, sessionID } = data as {
+      form?: { id: string; sessionID: string };
+      id?: string;
+      requestID?: string;
+      sessionID?: string;
+    };
+    const question = form?.id ?? requestID ?? id;
+    const asker = form?.sessionID ?? sessionID;
+    if (!question || !asker) return;
+    if (type === "form.created" || type === "permission.asked") questions.set(question, asker);
+    else questions.delete(question);
+    if (inFamily(asker)) host.changed();
+  }
+
+  /** For OpenCode a session still runs while it waits for the user. */
+  const isAsking = (id: string) => running.has(id) && [...questions.values()].includes(id);
+  const isAtWork = (id: string) => running.has(id) && !isAsking(id);
+  const family = (id: string) => [id, ...descendants(id).map((item) => item.id)];
+
   /** The subagents of a session, however deep, oldest first. */
   function descendants(rootID: string): SessionInfo[] {
     const below = (parentID: string, seen: Set<string>): SessionInfo[] =>
@@ -425,9 +457,12 @@ export function createStore(host: StoreHost) {
       return splitByModel(session, last, last && found?.lastKey === modelKey(last) ? found.usage : []);
     },
     isRunning: (id: string) => running.has(id),
-    /** Whether the session on screen or one of its subagents is working. */
-    busy: () =>
-      routed !== undefined && [routed, ...descendants(routed).map((item) => item.id)].some((id) => running.has(id)),
+    isAsking,
+    /** Whether something moves: a session or one of its subagents that works, and doesn't wait for the user. */
+    isMoving: (id: string) => family(id).some(isAtWork),
+    /** The same for the session on screen. */
+    busy: () => routed !== undefined && family(routed).some(isAtWork),
+    idle: () => routed === undefined || !family(routed).some((id) => running.has(id)),
     lastPromptMs: (id: string) => prompts.get(id)?.createdMs ?? Infinity,
     replies: (id: string) => replies.get(id) ?? [],
     /** The tokens of each reply in a subagent's last round, or null while they aren't all known. */

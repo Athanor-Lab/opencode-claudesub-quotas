@@ -60,6 +60,9 @@ export function createContext(options: Record<string, unknown> = {}) {
     info: {} as Record<string, SessionInfo>,
     messages: {} as Record<string, SessionMessageInfo[]>,
     active: {} as Record<string, boolean>,
+    /** Questions and permissions that wait for the user, by session. */
+    forms: {} as Record<string, object[]>,
+    permissions: {} as Record<string, object[]>,
     models: [{ id: "opus", providerID: "claude-agent", name: "Claude Opus 5.6" }] as object[],
   });
   const listeners = { focus: new Set<() => void>(), blur: new Set<() => void>() };
@@ -106,6 +109,8 @@ export function createContext(options: Record<string, unknown> = {}) {
       session: {
         get: (id: string) => store.info[id],
         status: (id: string) => (store.active[id] ? "running" : "idle"),
+        form: { list: (id: string) => store.forms[id] },
+        permission: { list: (id: string) => store.permissions[id] },
         // Everyone under the same root, whichever of them is asked for.
         family: (id: string) => Object.keys(store.info).filter((other) => root(other) === root(id)),
         message: {

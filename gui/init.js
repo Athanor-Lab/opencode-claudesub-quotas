@@ -584,13 +584,15 @@ function activityLines(store, now) {
   const root = store.routed();
   if (!root || !store.session(root))
     return [];
-  const idle = store.busy() ? [] : [{ kind: "idle", tone: "muted", text: "Idle", right: "" }];
+  const idle = !store.idle() ? [] : [{ kind: "idle", tone: "muted", text: "Idle", right: "" }];
   return [...idle, ...sessionLines(store, root, now), ...agentLines(store, root, now)];
 }
 function sessionLines(store, root, now) {
   const activity = store.tracker.get(root);
   const lines = [];
-  if (store.isRunning(root)) {
+  if (store.isAsking(root)) {
+    lines.push({ kind: "asking", tone: "asking", text: "Waiting for you", right: "" });
+  } else if (store.isRunning(root)) {
     const tools = activity?.tools.filter((tool) => tool.name !== "subagent") ?? [];
     const speed = (chars) => ({
       values: activity ? speedOf(activity, SPEED_SLOTS, now) : [],
@@ -651,13 +653,14 @@ function agentLine(store, agent, state, now) {
   const round = lastRound(agent.time, store.tracker.get(agent.id), failed ? null : now);
   const used = store.roundTokens(agent.id);
   const tokens = used && newTokens(sumTokens(used.map((tokens) => ({ tokens }))));
-  const step = failed ? agent.outcome : state === "waiting" ? state : currentStep(store, agent.id);
+  const step = failed ? agent.outcome : store.isAsking(agent.id) ? "waiting for you" : state === "waiting" ? state : currentStep(store, agent.id);
+  const isStill = !failed && !store.isMoving(agent.id);
   return {
     kind: "agent",
     agentID: agent.id,
-    tone: failed ? "danger" : "running",
+    tone: failed ? "danger" : isStill ? "asking" : "running",
     text: agent.title ?? "Subagent",
-    right: formatElapsed(round.endMs - round.startMs),
+    right: isStill ? "" : formatElapsed(round.endMs - round.startMs),
     detail: {
       text: [agent.agent, step].filter(Boolean).join(" · "),
       right: tokens ? `${formatTokens(tokens, store.fullTokens())} tok` : ""
@@ -768,6 +771,7 @@ var EMPTY = { name: "Limits", rows: [], plan: null, fetchedAtMs: null, error: nu
 function createStore(host) {
   const sessions = new Map;
   const running = new Set;
+  const questions = new Map;
   const turns = new Map;
   const answered = new Map;
   const prompts = new Map;
@@ -841,6 +845,14 @@ function createStore(host) {
         running.add(id);
       else
         running.delete(id);
+    }
+  }
+  async function loadQuestions(id) {
+    for (const kind of ["form", "permission"]) {
+      const answer = await host.api.get(`/api/session/${id}/${kind}`);
+      if (Array.isArray(answer?.data))
+        for (const { id: question } of answer.data)
+          questions.set(question, id);
     }
   }
   async function loadPrompt(id) {
@@ -948,7 +960,7 @@ function createStore(host) {
   }
   async function open(id, serverKey) {
     if (serverKey !== server) {
-      for (const map of [sessions, answered, prompts, replies, work, earlier, limits, turns, running])
+      for (const map of [sessions, answered, prompts, replies, work, earlier, limits, turns, running, questions])
         map.clear();
       askedPrices = false;
       server = serverKey;
@@ -968,6 +980,7 @@ function createStore(host) {
     await Promise.all([loadDescendants(id), loadPrompt(id), loadReplies(id)]);
     followProvider();
     await loadRunning();
+    await Promise.all([id, ...descendants(id).map((agent) => agent.id)].filter((item) => running.has(item)).map(loadQuestions));
     host.changed();
     const shown = descendants(id).filter((agent) => running.has(agent.id) || hasFailed(agent));
     for (const agent of shown)
@@ -1005,6 +1018,8 @@ function createStore(host) {
     const event = { type, data };
     tracker.handle(event, host.now());
     const details = data;
+    if (type.startsWith("form.") || type.startsWith("permission."))
+      return handleQuestion(type, data);
     const id = details.sessionID;
     if (!id)
       return;
@@ -1083,6 +1098,22 @@ function createStore(host) {
     if (inFamily(id))
       host.changed();
   }
+  function handleQuestion(type, data) {
+    const { form, id, requestID, sessionID } = data;
+    const question = form?.id ?? requestID ?? id;
+    const asker = form?.sessionID ?? sessionID;
+    if (!question || !asker)
+      return;
+    if (type === "form.created" || type === "permission.asked")
+      questions.set(question, asker);
+    else
+      questions.delete(question);
+    if (inFamily(asker))
+      host.changed();
+  }
+  const isAsking = (id) => running.has(id) && [...questions.values()].includes(id);
+  const isAtWork = (id) => running.has(id) && !isAsking(id);
+  const family = (id) => [id, ...descendants(id).map((item) => item.id)];
   function descendants(rootID) {
     const below = (parentID, seen) => [...sessions.values()].filter((session) => session.parentID === parentID && !seen.has(session.id)).flatMap((session) => [session, ...below(session.id, seen.add(session.id))]);
     return below(rootID, new Set([rootID])).sort((left, right) => left.time.created - right.time.created);
@@ -1102,7 +1133,10 @@ function createStore(host) {
       return splitByModel(session, last, last && found?.lastKey === modelKey(last) ? found.usage : []);
     },
     isRunning: (id) => running.has(id),
-    busy: () => routed !== undefined && [routed, ...descendants(routed).map((item) => item.id)].some((id) => running.has(id)),
+    isAsking,
+    isMoving: (id) => family(id).some(isAtWork),
+    busy: () => routed !== undefined && family(routed).some(isAtWork),
+    idle: () => routed === undefined || !family(routed).some((id) => running.has(id)),
     lastPromptMs: (id) => prompts.get(id)?.createdMs ?? Infinity,
     replies: (id) => replies.get(id) ?? [],
     roundTokens(id) {
@@ -1335,7 +1369,7 @@ function createView(ui) {
     ]);
   }
   function mark(line) {
-    const icon = line.tone === "success" ? ui.icon("check", { size: 14, color: "status-success" }) : line.tone === "danger" ? ui.icon("circle-x", { size: 14, color: "status-danger" }) : line.tone === "running" ? ui.loader({ size: 12 }) : null;
+    const icon = line.tone === "success" ? ui.icon("check", { size: 14, color: "status-success" }) : line.tone === "danger" ? ui.icon("circle-x", { size: 14, color: "status-danger" }) : line.tone === "asking" ? ui.icon("speech-bubble", { size: 14, color: "status-warning" }) : line.tone === "running" ? ui.loader({ size: 12 }) : null;
     return ui.col({ w: 14, h: 16, center: true }, icon ? [icon] : []);
   }
   function activityLine(line, index, open) {
@@ -1461,7 +1495,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const route = app.Route();
     store.open(sessionOnScreen()?.id, route.server ?? undefined);
   }
-  for (const prefix of ["session.", SETTINGS_EVENT])
+  for (const prefix of ["session.", "form.", "permission.", SETTINGS_EVENT])
     server.OnEvent(prefix).Connect((event) => {
       store.handle(event.type, event.data);
       const { sessionID } = event.data;

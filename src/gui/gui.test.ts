@@ -134,6 +134,8 @@ async function start(
     busyMs?: number;
     /** What OpenCode answers about the context. An older one doesn't. */
     context?: object;
+    /** What a session asks the user when the window opens. */
+    questions?: Record<string, object[]>;
   } = {},
 ) {
   const sessions: Record<string, any> = {
@@ -170,6 +172,8 @@ async function start(
   function get(path: string): unknown {
     paths.push(path);
     if (path.startsWith("/api/experimental/")) return context && { data: context };
+    const question = /^\/api\/session\/(\w+)\/form$/.exec(path);
+    if (question) return { data: options.questions?.[question[1]!] ?? [] };
     if (path === "/api/session/active") return { data: options.working ?? {} };
     const history = /^\/api\/session\/(\w+)\/message\?(?:order=desc&)?limit=\d+(?:&cursor=(\d+))?$/.exec(path);
     if (history) {
@@ -524,6 +528,29 @@ describe("activity", () => {
     expect(card(app.draw(), "Activity")).not.toContain("Idle");
     await app.emit("session.execution.succeeded", { sessionID: "child" });
     expect(card(app.draw(), "Activity")).toContain("Idle");
+  });
+
+  test("stands still while a session waits for the user", async () => {
+    const app = await start();
+    const loaders = () => all(app.draw()).filter((item) => item.type === "loader").length;
+    await app.emit("session.execution.started", { sessionID: "root" });
+    await app.emit("session.execution.started", { sessionID: "child" });
+    expect(loaders()).toBe(2);
+    await app.emit("form.created", { form: { id: "frm_1", sessionID: "root" } });
+    expect(card(app.draw(), "Activity")).toContain("Waiting for you");
+    expect(loaders()).toBe(1);
+    await app.emit("permission.asked", { id: "per_1", sessionID: "child" });
+    expect(card(app.draw(), "Activity")).toContain("general \u00b7 waiting for you");
+    expect(loaders()).toBe(0);
+    await app.emit("permission.replied", { requestID: "per_1", sessionID: "child" });
+    await app.emit("form.cancelled", { id: "frm_1", sessionID: "root" });
+    expect(card(app.draw(), "Activity")).not.toContain("Waiting for you");
+    expect(loaders()).toBe(2);
+  });
+
+  test("knows what was asked before the window opened", async () => {
+    const app = await start({ working: { child: [] }, busyMs: NOW, questions: { child: [{ id: "frm_1" }] } });
+    expect(card(app.draw(), "Activity")).toContain("general \u00b7 waiting for you");
   });
 
   test("shows what runs, the files written and the subagents, which open on click", async () => {
