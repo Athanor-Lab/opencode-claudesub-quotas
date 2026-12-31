@@ -9,7 +9,6 @@ import {
   formatResetCountdown,
   formatResetDay,
   formatTokens,
-  isUnusedModel,
   planTitle,
 } from "../format.js";
 import { detailsOf, planOf, type Details, type PlanDetails } from "../details.js";
@@ -288,7 +287,7 @@ export function planCard(state: QuotaState, now: number): PlanCard {
     rows: state.rows.map((row) => ({
       label: row.label,
       value: row.percent === null ? (row.amount ? formatAmount(row.amount) : "") : formatPercent(row.percent),
-      percent: isUnusedModel(row) ? null : row.percent,
+      percent: row.percent,
       pace: paceCell(row.resetsAt, row.windowMs, now, BAR_WIDTH),
       severity: row.severity,
       reset: shared || !row.resetsAt ? null : `Resets in ${formatResetCountdown(row.resetsAt, now)}`,

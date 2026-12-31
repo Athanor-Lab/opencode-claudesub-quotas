@@ -27,7 +27,7 @@ export interface QuotaRow {
   resetsAt: string | null;
   /** How long the limit's window is, when the service has a fixed one. */
   windowMs?: number;
-  /** Counts one model only, so it has no bar while that model isn't used. */
+  /** Counts one model only. opencode-pitstop stops only that model for it. */
   isSingleModel?: boolean;
   severity: Severity;
 }

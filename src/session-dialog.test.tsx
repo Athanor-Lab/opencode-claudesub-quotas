@@ -124,6 +124,7 @@ test("tells the week in words", async () => {
     expect(text[from + 3]).toStartWith(`${100 - percent}% left \u00b7 resets in 4d 16h (${day}`);
     expect(text[from + 3]).toEndWith("\u2502 33% of the time is gone");
     expect(text[from + 4]).toBe("Weekly \u00b7 Fable  0%");
+    expect(text[from + 6]).toStartWith("100% left \u00b7 resets in 4d 16h");
     expect((await styleOf("% left"))!.fg).toEqual(color);
   }
 });

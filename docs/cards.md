@@ -27,6 +27,7 @@
 │ Weekly · all models ↻ 13h 18m 77% │
 │ ████████████████████████▍⬝⬝⬝⬝│⬝ │
 │ Weekly · Fable ↻ 13h 18m       0% │
+│ ⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝⬝│⬝⬝⬝ │
 ╰───────────────────────────────────╯
 ```
 
@@ -34,7 +35,7 @@
 
 The card follows the model of the session. With a Claude model it shows your Claude plan, with another provider that provider's limits or credits, and nothing for providers that don't tell them. See [Providers](providers.md).
 
-For Claude it shows your plan and each limit Anthropic reports for it, such as the weekly limit for all models, a weekly limit for a single model, or the 5-hour limit. The plan's name flows through Anthropic's colors while the terminal has focus. Limits that reset together share one line at the bottom, and a limit for a single model has no bar until you use that model.
+For Claude it shows your plan and each limit Anthropic reports for it, such as the weekly limit for all models, a weekly limit for a single model, or the 5-hour limit. The plan's name flows through Anthropic's colors while the terminal has focus. Limits that reset together share one line at the bottom.
 
 The `│` on a bar marks how much of the limit's window is gone. When the bar is past it, you are using the limit faster than it comes back. Only Claude's limits have it, because their windows have a known length: 5 hours or 7 days.
 

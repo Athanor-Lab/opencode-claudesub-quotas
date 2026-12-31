@@ -6,6 +6,7 @@ What changed for the people who use the plugin. The rules for the numbers are in
 
 ### Changed
 
+- Every limit has its bar, also one for a single model that you haven't used yet.
 - While OpenCode asks you something, the Activity card says "waiting for you" and stands still. Before, it looked busy.
 
 ### Fixed

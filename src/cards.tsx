@@ -15,7 +15,6 @@ import {
   formatTokens,
   formatResetCountdown,
   formatResetDay,
-  isUnusedModel,
   planTitle,
 } from "./format.js";
 import {
@@ -268,7 +267,7 @@ export function PlanCard(props: { state: QuotaState; now: number }) {
                 </text>
               }
             />
-            <Show when={row.percent !== null && !isUnusedModel(row)}>
+            <Show when={row.percent !== null}>
               <LimitBar percent={row.percent!} pace={paceCell(row.resetsAt, row.windowMs, props.now, WIDTH)} />
             </Show>
           </box>

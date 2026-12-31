@@ -480,7 +480,7 @@ describe("the column", () => {
     const words = card(app.draw(), "Claude plan");
     expect(words[0]).toBe("Claude plan \u00b7 14m ago");
     expect(words).toContain("99%");
-    expect(all(app.draw()).filter((item) => item.type === "progressBar")).toHaveLength(1);
+    expect(all(app.draw()).filter((item) => item.type === "progressBar")).toHaveLength(2);
     expect(card(app.draw(), "Session")).not.toContain("+1");
     await app.emit("session.model.selected", {
       sessionID: "child",
