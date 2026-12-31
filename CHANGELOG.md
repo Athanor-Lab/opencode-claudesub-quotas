@@ -4,6 +4,10 @@ What changed for the people who use the plugin. The rules for the numbers are in
 
 ## Unreleased
 
+### Fixed
+
+- A choice of short or full token numbers holds in every folder at once. Before, a window in another folder could go back to the old one.
+
 ## 0.5.0 (2026-12-31)
 
 ### Added
