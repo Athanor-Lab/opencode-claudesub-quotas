@@ -1,5 +1,6 @@
 import { Rpc } from "@opencode/plugin/rpc";
 import type { Totals } from "./session.js";
+import { PITSTOP_ID } from "./pause.js";
 import { RPC_ID, type QuotaState, type Settings } from "./types.js";
 
 const SETTINGS = {
@@ -56,3 +57,10 @@ export interface PricesOutput {
   /** Dollars per token, by model. */
   prices: Record<string, Totals>;
 }
+
+/** The part of opencode-pitstop that is used here. Who doesn't have it gets an error, and no pauses. */
+export const PitStop = Rpc.define({
+  id: PITSTOP_ID,
+  methods: { status: { input: { type: "object", properties: {}, additionalProperties: false }, output: { type: "object" } } },
+  events: {},
+});

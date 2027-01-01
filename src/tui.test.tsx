@@ -43,6 +43,24 @@ test("puts the plan at the bottom and the session above", async () => {
   expect(await footer.rows()).toHaveLength(4);
 });
 
+test("says when opencode-pitstop lets the work go on, from the start and after a change", async () => {
+  const pretended = createContext();
+  const stop = { limit: { label: "5-hour limit", percent: 98 }, sinceMs: Date.now(), untilMs: Date.now() + 7_830_000, sessions: ["main"] };
+  pretended.server.pitstop = { stops: [stop] };
+  await start(pretended);
+  pretended.setStore("active", "main", true);
+  const content = await draw(pretended, () => pretended.slots["sidebar.content"]!({ sessionID: "main" }));
+  const text = async () => {
+    await content.screen.renderOnce();
+    return content.screen.captureCharFrame();
+  };
+  expect(await text()).toMatch(/\u2016 stopped +5-hour 98% . *\n. +resumes at .+ in 2h 10m/);
+  expect(await text()).not.toContain("working");
+  pretended.emit("rpc.opencode-pitstop.changed", { stops: [] });
+  expect(await text()).not.toContain("stopped");
+  expect(await text()).toContain("working");
+});
+
 test("has no plan's card for a provider without limits", async () => {
   const pretended = createContext();
   await start(pretended);

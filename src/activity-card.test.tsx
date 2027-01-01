@@ -3,7 +3,9 @@ import type { OpenCodeEvent } from "@opencode/client";
 import { describe, expect, test } from "bun:test";
 import { createContext, draw, THEME, tokens, watchTimers, type PretendedContext } from "./test-sidebar.js";
 import { ActivityCard } from "./activity-card.js";
+import { createSignal } from "solid-js";
 import { createActivityTracker } from "./activity.js";
+import type { Pause } from "./pause.js";
 
 const user = (created: number) => ({ id: `user-${created}`, type: "user", time: { created } });
 
@@ -74,6 +76,40 @@ test("says that a session waits for the user, and stands still", async () => {
     expect((await rows())[0]).toStartWith("\u25b8 question");
     expect(timers()).toBe(1);
   }
+});
+
+test("says when a stopped session and its subagents resume, and stands still", async () => {
+  const context = createContext();
+  context.addSession({ id: "main", running: true, messages: [user(0)] });
+  context.addSession({ id: "child", parentID: "main", title: "Read the files", agent: "general", running: true });
+  const [pauses, setPauses] = createSignal<Pause[]>([]);
+  const tracker = createActivityTracker();
+  const emit = (type: string, data: object) =>
+    tracker.handle({ type, data: { sessionID: "main", ...data }, created: Date.now() } as unknown as OpenCodeEvent, Date.now());
+  emit("session.tool.input.started", { id: "a", name: "subagent" });
+  const timers = watchTimers(125);
+  const { rows } = await draw(context, () => <ActivityCard sessionID="main" tracker={tracker} fullTokens={false} pauses={pauses()} />);
+  const plain = async () => (await rows()).map((row) => row.trimEnd().replace(/ {2,}(?=\S)/g, "  "));
+  expect(await plain()).toEqual([expect.stringMatching(/^\u25cc working/), expect.stringMatching(/^\u2699 Read the files/), "  general \u00b7 working"]);
+  expect(timers()).toBe(1);
+
+  // Only the subagent makes requests now, and the main session waits for it.
+  const pause: Pause = { limit: { label: "5-hour limit", percent: 98 }, sinceMs: Date.now(), untilMs: Date.now() + 7_830_000, sessions: ["child"] };
+  setPauses([pause]);
+  await Bun.sleep(150);
+  expect(await plain()).toEqual([
+    "\u2016 stopped  5-hour 98%",
+    expect.stringMatching(/^ {2}resumes at .*\d\d:\d\d {2}in 2h 10m$/),
+    expect.stringMatching(/^\u2699 Read the files {2}\u2016$/),
+    "  general \u00b7 stopped",
+  ]);
+  expect(timers()).toBe(0);
+
+  setPauses([{ ...pause, limit: null, untilMs: null, sessions: ["main", "child"] }]);
+  expect((await plain()).slice(0, 3)).toEqual([expect.stringMatching(/^\u2016 stopped by you {2}since /), "  until you let it go on", "  2 agents wait"]);
+  setPauses([]);
+  expect((await plain())[0]).toStartWith("\u25cc working");
+  expect(timers()).toBe(1);
 });
 
 test("has no timer of any pace while it is idle, and one color", async () => {

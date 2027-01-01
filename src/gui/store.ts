@@ -3,6 +3,7 @@ import { createActivityTracker, createReplyWatcher, hasFailed } from "../activit
 import type { ContextUsage } from "../details.js";
 import type { LimitsOutput, PricesOutput, SettingsInput } from "../rpc.js";
 import { MAX_REPLIES } from "../graphics.js";
+import { isHeld, pauseRows, PITSTOP_EVENT, readPauses, type Pause } from "../pause.js";
 import { PAGE_SIZE as PAGE, readEarlierUsage, splitByModel, type ModelUsage } from "../models.js";
 import { roundTokens, type Round } from "../round.js";
 import { isSameModel, modelKey, type Prices, type Tokens } from "../session.js";
@@ -78,6 +79,7 @@ export function createStore(host: StoreHost) {
   const running = new Set<string>();
   /** Questions and permissions that wait for the user: their ID, and the session that asked. */
   const questions = new Map<string, string>();
+  let pauses: Pause[] = [];
   /** Counts turns that started or ended, so a late answer doesn't undo them. */
   const turns = new Map<string, number>();
   /** The model that answered last, for sessions that never chose one. */
@@ -340,6 +342,11 @@ export function createStore(host: StoreHost) {
   }
 
   function handle(type: string, data: unknown): void {
+    if (type === PITSTOP_EVENT) {
+      pauses = readPauses(data);
+      host.changed();
+      return;
+    }
     if (type === SETTINGS_EVENT) {
       settings = data as Settings;
       host.changed();
@@ -439,7 +446,14 @@ export function createStore(host: StoreHost) {
 
   /** For OpenCode a session still runs while it waits for the user. */
   const isAsking = (id: string) => running.has(id) && [...questions.values()].includes(id);
-  const isAtWork = (id: string) => running.has(id) && !isAsking(id);
+  const isStopped = (id: string) => running.has(id) && isHeld(pauses, id);
+  /** A session that only waits for its subagents, when they are stopped. */
+  const isParked = (id: string) => {
+    const below = descendants(id).map((item) => item.id).filter((item) => running.has(item));
+    const { stream, tools = [] } = tracker.get(id) ?? {};
+    return below.some(isStopped) && !below.some(isAtWork) && !stream && tools.every((tool) => tool.name === "subagent");
+  };
+  const isAtWork = (id: string): boolean => running.has(id) && !isAsking(id) && !isStopped(id) && !isParked(id);
   const family = (id: string) => [id, ...descendants(id).map((item) => item.id)];
 
   /** The subagents of a session, however deep, oldest first. */
@@ -468,6 +482,10 @@ export function createStore(host: StoreHost) {
     },
     isRunning: (id: string) => running.has(id),
     isAsking,
+    isStopped,
+    isAtWork,
+    /** What opencode-pitstop holds of the session on screen. */
+    pauses: (nowMs: number) => (routed ? pauseRows(pauses, family(routed).filter(isStopped), nowMs) : []),
     /** Whether something moves: a session or one of its subagents that works, and doesn't wait for the user. */
     isMoving: (id: string) => family(id).some(isAtWork),
     /** The same for the session on screen. */
