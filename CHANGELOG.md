@@ -4,6 +4,10 @@ What changed for the people who use the plugin. The rules for the numbers are in
 
 ## Unreleased
 
+### Fixed
+
+- In the desktop app, a new session has the Session and Activity cards from its first message. Before, they could stay away until you opened it again.
+
 ## 0.6.0 (2027-01-01)
 
 ### Added

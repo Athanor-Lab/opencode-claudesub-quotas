@@ -295,6 +295,9 @@ async function start(
     },
     settings,
     focus: focus.fire,
+    /** The server has a new session from now on. */
+    create: (id: string) => void (sessions[id] = session(id)),
+    events: (type: string, data: Record<string, unknown>) => void events.fire({ type, data }),
     async emit(type: string, data: Record<string, unknown>) {
       events.fire({ type, data });
       await settle();
@@ -500,6 +503,48 @@ describe("the column", () => {
     const app = await start({ sessionId: "other" });
     expect(card(app.draw(), "Claude plan")).toEqual([]);
     expect(card(app.draw(), "Session")).toContain("Total");
+  });
+
+  test("fills in when the session on screen is only now being created", async () => {
+    // The app goes to a new session a moment before the server has it.
+    const app = await start({ sessionId: "fresh" });
+    expect(card(app.draw(), "Session")).toEqual([]);
+    app.create("fresh");
+    await app.emit("session.created", { sessionID: "fresh" });
+    expect(card(app.draw(), "Session")).toContain("Claude Opus 5.6");
+    expect(card(app.draw(), "Activity")).toContain("Idle");
+    await app.emit("session.execution.started", { sessionID: "fresh" });
+    expect(card(app.draw(), "Activity")).toContain("Working");
+  });
+
+  test("looks again by itself when nothing happens in the session, but not forever", async () => {
+    const app = await start({ sessionId: "fresh" });
+    app.create("fresh");
+    await app.tick();
+    expect(card(app.draw(), "Session")).toContain("Claude Opus 5.6");
+
+    const gone = await start({ sessionId: "gone" });
+    for (let i = 0; i < 10; i++) await gone.tick();
+    expect(gone.paths.filter((path) => path === "/api/session/gone")).toHaveLength(3);
+  });
+
+  test("fills in also when it missed the creation, and asks once at a time", async () => {
+    const app = await start({ sessionId: "fresh" });
+    const asked = () => app.paths.filter((path) => path === "/api/session/fresh").length;
+    const before = asked();
+    // Still not there.
+    await app.emit("session.step.started", { sessionID: "fresh", model: { providerID: "claude-agent", id: "claude-opus-5-6" } });
+    expect(card(app.draw(), "Session")).toEqual([]);
+    expect(asked()).toBe(before + 1);
+    app.create("fresh");
+    app.events("session.tool.called", { sessionID: "fresh", id: "a", input: {} });
+    app.events("session.tool.success", { sessionID: "fresh", id: "a" });
+    await app.tick();
+    expect(asked()).toBe(before + 2);
+    expect(card(app.draw(), "Session")).toContain("Claude Opus 5.6");
+    // And never again.
+    await app.emit("session.tool.called", { sessionID: "fresh", id: "b", input: {} });
+    expect(asked()).toBe(before + 2);
   });
 
   test("is empty without a session, when hidden and in a narrow window", async () => {

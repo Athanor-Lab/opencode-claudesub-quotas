@@ -100,6 +100,10 @@ export function createStore(host: StoreHost) {
   let routed: string | undefined;
   let server: string | undefined;
   let shownProvider: string | undefined;
+  /** The session on screen while the server is asked for it, and whether something happened in it since. */
+  let loading: { id: string; isLate: boolean } | undefined;
+  /** How many times in a row the session on screen wasn't there. */
+  let misses = 0;
 
   const tracker = createActivityTracker();
   const endsReply = createReplyWatcher(
@@ -305,9 +309,29 @@ export function createStore(host: StoreHost) {
     routed = id;
     shownProvider = undefined;
     host.changed();
-    if (!id) return;
-    await loadSession(id);
+    misses = 0;
+    if (id) await loadRouted(id);
+  }
+
+  /** The app goes to a new session a moment before the server has it, so an event of that session asks again. */
+  async function loadRouted(id: string): Promise<void> {
+    if (loading?.id === id) {
+      loading.isLate = true;
+      return;
+    }
+    const mine = (loading = { id, isLate: false });
+    do {
+      mine.isLate = false;
+      await loadSession(id);
+    } while (mine.isLate && !sessions.has(id) && routed === id);
+    if (loading === mine) loading = undefined;
     if (routed !== id) return;
+    misses = sessions.has(id) ? 0 : misses + 1;
+    // Also when nothing happens in it.
+    if (misses > 0 && misses < PATIENCE)
+      host.later(1, () => {
+        if (routed === id && !sessions.has(id)) void loadRouted(id);
+      });
     host.changed();
     followProvider();
     void loadPrices(directoryOf(id));
@@ -359,6 +383,7 @@ export function createStore(host: StoreHost) {
     const id = details.sessionID;
     if (!id) return;
     const session = sessions.get(id);
+    if (!session && id === routed && type !== "session.deleted") void loadRouted(id);
 
     switch (type) {
       case "session.created":

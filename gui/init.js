@@ -835,6 +835,8 @@ function createStore(host) {
   let routed;
   let server;
   let shownProvider;
+  let loading;
+  let misses = 0;
   const tracker = createActivityTracker();
   const endsReply = createReplyWatcher((id) => sessions.get(id), (id) => prompts.get(id)?.id);
   const directoryOf = (id) => id ? sessions.get(id)?.location.directory : undefined;
@@ -1026,11 +1028,30 @@ function createStore(host) {
     routed = id;
     shownProvider = undefined;
     host.changed();
-    if (!id)
+    misses = 0;
+    if (id)
+      await loadRouted(id);
+  }
+  async function loadRouted(id) {
+    if (loading?.id === id) {
+      loading.isLate = true;
       return;
-    await loadSession(id);
+    }
+    const mine = loading = { id, isLate: false };
+    do {
+      mine.isLate = false;
+      await loadSession(id);
+    } while (mine.isLate && !sessions.has(id) && routed === id);
+    if (loading === mine)
+      loading = undefined;
     if (routed !== id)
       return;
+    misses = sessions.has(id) ? 0 : misses + 1;
+    if (misses > 0 && misses < PATIENCE)
+      host.later(1, () => {
+        if (routed === id && !sessions.has(id))
+          loadRouted(id);
+      });
     host.changed();
     followProvider();
     loadPrices(directoryOf(id));
@@ -1087,6 +1108,8 @@ function createStore(host) {
     if (!id)
       return;
     const session = sessions.get(id);
+    if (!session && id === routed && type !== "session.deleted")
+      loadRouted(id);
     switch (type) {
       case "session.created":
         if (inFamily(details.parentID))
