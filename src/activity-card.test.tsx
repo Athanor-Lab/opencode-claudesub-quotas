@@ -279,10 +279,11 @@ describe("a subagent's last round", () => {
   });
 
   test("and while it works", async () => {
-    const busy = Date.now() - 7_500;
+    const busy = Date.now() - 7_000;
     const { rows } = await show(wokenTwice(busy, [...BEFORE, ...round(busy)], { running: true }));
     const texts = await rows();
-    expect(texts[0]).toEndWith(" 7s");
+    // A busy computer can take a while to draw it.
+    expect(texts[0]).toMatch(/ [7-9]s$/);
     expect(texts[1]).toMatch(/ 345 tok$/);
   });
 

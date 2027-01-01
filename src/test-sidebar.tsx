@@ -96,7 +96,8 @@ export function createContext(options: Record<string, unknown> = {}) {
     options,
     theme: THEME,
     themeMode: "dark",
-    location: undefined,
+    // The folder the window was opened in, which needn't be the session's.
+    location: { directory: "/opened-here" },
     renderer: {
       on: (event: "focus" | "blur", run: () => void) => listeners[event].add(run),
       off: (event: "focus" | "blur", run: () => void) => listeners[event].delete(run),
@@ -123,7 +124,11 @@ export function createContext(options: Record<string, unknown> = {}) {
           },
         },
       },
-      location: { model: { list: () => store.models }, provider: { list: () => [] } },
+      location: {
+        // OpenCode has the models of the folders it loaded, and nothing for the others.
+        model: { list: (ref?: { directory: string }) => (ref?.directory === "/project" ? store.models : undefined) },
+        provider: { list: () => [] },
+      },
     },
     ui: {
       format: { path: (path: string) => path },

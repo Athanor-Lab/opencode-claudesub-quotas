@@ -102,7 +102,7 @@ export function SessionDialog(props: {
   const columnWidth = () => (isWide() ? Math.floor((width() - GAP) / 2) : width());
   const subtitle = () => {
     const session = sessions.get(props.sessionID);
-    return [session?.title, session?.model && modelName(session.model)].filter(Boolean).join(" \u00b7 ");
+    return [session?.title, session?.model && modelName(session.model, props.sessionID)].filter(Boolean).join(" \u00b7 ");
   };
 
   let scroll: ScrollBoxRenderable | undefined;
