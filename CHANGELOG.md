@@ -4,6 +4,10 @@ What changed for the people who use the plugin. The rules for the numbers are in
 
 ## Unreleased
 
+### Fixed
+
+- In the terminal, the Session card has the cost and the model's full name also when OpenCode was opened in another folder than the session's. Since 0.5.0 they were missing there.
+
 ## 0.6.1 (2027-01-01)
 
 ### Fixed

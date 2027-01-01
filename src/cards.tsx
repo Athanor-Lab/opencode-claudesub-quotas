@@ -312,7 +312,7 @@ export function SessionCard(props: {
   const model = createMemo(() => {
     const ref = data.session.get(props.sessionID)?.model;
     // "default" is the model's own effort: there is nothing to say about it.
-    return ref && { name: modelName(ref), effort: ref.variant === "default" ? undefined : ref.variant };
+    return ref && { name: modelName(ref, props.sessionID), effort: ref.variant === "default" ? undefined : ref.variant };
   });
 
   /** The effort's dots and its name. */

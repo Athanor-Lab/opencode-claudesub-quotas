@@ -7,11 +7,19 @@ export type EarlierReader = ReturnType<typeof createEarlierReader>;
 
 /** Tells what a session used by itself, without its subagents, by model. */
 export function createSessionUsage(earlierOf: EarlierReader) {
-  const { data, location } = usePlugin();
+  const { data } = usePlugin();
 
-  function modelName(ref: { id: string; providerID: string }): string {
-    const models = data.location.model.list(location) ?? [];
-    return models.find((item) => item.id === ref.id && item.providerID === ref.providerID)?.name ?? ref.id;
+  /**
+   * OpenCode loads the models of each folder by itself, and the window can be opened in another one
+   * than the session's. A subagent can work in a folder that isn't loaded: then its parent's is.
+   */
+  function modelName(ref: { id: string; providerID: string }, sessionID: string): string {
+    for (let session = data.session.get(sessionID); session; session = data.session.get(session.parentID ?? "")) {
+      const models = data.location.model.list(session.location) ?? [];
+      const model = models.find((item) => item.id === ref.id && item.providerID === ref.providerID);
+      if (model) return model.name;
+    }
+    return ref.id;
   }
 
   /** The model that wrote the last reply. The session's own is the one chosen for the next. */
@@ -24,7 +32,7 @@ export function createSessionUsage(earlierOf: EarlierReader) {
     const last = lastModel(id);
     return splitByModel(session, last, last ? earlierOf(session, last) : []).map((used) => ({
       ...used,
-      modelName: used.model ? modelName(used.model) : "",
+      modelName: used.model ? modelName(used.model, id) : "",
     }));
   }
 

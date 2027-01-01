@@ -65,6 +65,15 @@ describe("Session", () => {
     expect((await rows()).at(-1)).toMatch(/^\$ list price +\u2248 \$2\.00$/);
   });
 
+  test("prices a subagent that works in a folder OpenCode didn't load", async () => {
+    const context = createContext();
+    context.addSession({ id: "main", tokens: tokens(500_000) });
+    const location = { directory: "/project/.worktrees/one" };
+    context.addSession({ id: "sub", parentID: "main", tokens: tokens(500_000), location } as never);
+    const { rows } = await draw(context, () => <SessionCard sessionID="main" prices={PRICES} fullTokens={false} />);
+    expect((await rows()).at(-1)).toMatch(/^\$ list price +\u2248 \$4\.00$/);
+  });
+
   test("writes all the digits when asked", async () => {
     const context = createContext();
     context.addSession({ id: "main", tokens: tokens(524_454, 0, 0, 18_751_654) });
