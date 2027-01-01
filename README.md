@@ -39,6 +39,16 @@ That's all. It uses the sign-in you already have in OpenCode, with nothing else 
 
 Requires OpenCode 2.5.1 or later, and 2.6.7 or later for the desktop app. Still on OpenCode V1? Use the [`v1` branch](https://github.com/Athanor-Lab/opencode-gauges/tree/v1).
 
+## When a limit is about to run out
+
+These cards tell you. To have the agents stop in time and go on by themselves when the limit resets, add [opencode-pitstop](https://github.com/Athanor-Lab/opencode-pitstop):
+
+```sh
+opencode plugin add opencode-pitstop
+```
+
+Then the Activity card also says when the work resumes.
+
 ## Works with the provider you use
 
 The card follows the model of the session: change model, and it shows that provider's limits or credits.
