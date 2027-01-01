@@ -1,6 +1,6 @@
 {
   "name": "opencode-gauges",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "See your AI plan's limits, the session's tokens and what the agents are doing, in OpenCode's terminal and desktop app",
   "keywords": [
     "opencode",
