@@ -1,4 +1,156 @@
 // Built from src/gui by `bun run build:gui`. Don't edit.
+// src/format.ts
+var OLD_MS = 5 * 60000;
+var RECENT_MS = 10 * 60000;
+function formatNumber(value) {
+  return group(String(value));
+}
+function group(digits) {
+  const [whole, fraction] = digits.split(".");
+  return whole.replace(/\B(?=(\d{3})+$)/g, ",") + (fraction ? `.${fraction}` : "");
+}
+function formatTokens(value, isFull) {
+  if (isFull || value < 1000)
+    return formatNumber(value);
+  if (value < 9950)
+    return `${(Math.round(value / 100) / 10).toFixed(1)}K`;
+  if (value < 999500)
+    return `${Math.round(value / 1000)}K`;
+  if (value < 99950000)
+    return `${(Math.round(value / 1e5) / 10).toFixed(1)}M`;
+  return `${Math.round(value / 1e6)}M`;
+}
+function formatDollars(value) {
+  return `$${formatCents(value)}`;
+}
+function formatPercent(percent) {
+  if (percent > 0 && percent < 1)
+    return "<1%";
+  return `${percent < 100 ? Math.min(99, Math.round(percent)) : 100}%`;
+}
+function formatAmount({ value, unit }) {
+  if (!/^[A-Z]{3}$/.test(unit))
+    return `${formatNumber(Math.round(value * 100) / 100)} ${unit}`;
+  const symbol = { USD: "$", EUR: "€", GBP: "£", CNY: "¥" }[unit] ?? `${unit} `;
+  return `${value < 0 ? "-" : ""}${symbol}${formatCents(Math.abs(value))}`;
+}
+function formatCents(value) {
+  return group(value.toFixed(2));
+}
+function errorText({ name, error }) {
+  const isClaude = name === "Claude";
+  const service = isClaude ? "Anthropic" : name;
+  switch (error) {
+    case "no_credentials":
+      return isClaude ? "Not signed in: claude auth login" : "Not signed in: use /connect";
+    case "expired":
+      return isClaude ? "Signed out: claude auth login" : `${name} refused the login`;
+    case "rate_limited":
+      return "Rate limited, retrying later";
+    case "network":
+      return `Can't reach ${service}`;
+    case "format":
+      return `Unknown response from ${service}`;
+    case "no_server":
+      return "Add the plugin to opencode.jsonc";
+    case null:
+      return "";
+    default:
+      return `HTTP ${error.slice("http_".length)} from ${service}`;
+  }
+}
+function errorOf({ error, fetchedAtMs }, nowMs) {
+  const isRecent = fetchedAtMs !== null && nowMs - fetchedAtMs < RECENT_MS;
+  return error === "rate_limited" && isRecent ? null : error;
+}
+function planTitle({ name, fetchedAtMs }, nowMs) {
+  const ageMs = fetchedAtMs === null ? 0 : nowMs - fetchedAtMs;
+  return {
+    name: name === "Claude" ? "Claude plan" : name,
+    age: ageMs > OLD_MS ? ` · ${formatSpan(ageMs)} ago` : ""
+  };
+}
+function formatResetCountdown(resetsAt, nowMs) {
+  const deltaMs = resetsAt === null ? NaN : new Date(resetsAt).getTime() - nowMs;
+  if (!Number.isFinite(deltaMs))
+    return "--";
+  if (deltaMs <= 0)
+    return "now";
+  return formatSpan(deltaMs);
+}
+function formatSpan(ms) {
+  const minutes = Math.max(1, Math.floor(ms / 60000));
+  const hours = Math.floor(minutes / 60);
+  const [big, small] = hours >= 24 ? [`${Math.floor(hours / 24)}d`, hours % 24 && `${hours % 24}h`] : [hours && `${hours}h`, minutes % 60 && `${minutes % 60}m`];
+  return [big, small].filter(Boolean).join(" ");
+}
+function formatElapsed(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60)
+    return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60)
+    return `${minutes}m ${pad(seconds % 60)}s`;
+  return `${Math.floor(minutes / 60)}h ${pad(minutes % 60)}m`;
+}
+function pad(value) {
+  return String(value).padStart(2, "0");
+}
+var WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+function formatResetDay(resetsAt) {
+  const time = new Date(resetsAt);
+  if (Number.isNaN(time.getTime()))
+    return "--";
+  return `${WEEKDAYS[time.getDay()]} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
+}
+
+// src/pause.ts
+var PITSTOP_ID = "opencode-pitstop";
+var PITSTOP_EVENT = `rpc.${PITSTOP_ID}.changed`;
+function readPauses(status) {
+  const { stops } = objectOf(status);
+  if (!Array.isArray(stops))
+    return [];
+  return stops.flatMap((stop) => {
+    const { limit, sinceMs, untilMs, sessions } = objectOf(stop);
+    const { label, percent } = objectOf(limit);
+    if (typeof sinceMs !== "number" || !Array.isArray(sessions))
+      return [];
+    return [
+      {
+        limit: typeof label === "string" && typeof percent === "number" ? { label, percent } : null,
+        sinceMs,
+        untilMs: typeof untilMs === "number" ? untilMs : null,
+        sessions: sessions.filter((id) => typeof id === "string")
+      }
+    ];
+  });
+}
+var objectOf = (value) => typeof value === "object" && value !== null ? value : {};
+var isHeld = (pauses, sessionID) => pauses.some(({ sessions }) => sessions.includes(sessionID));
+function pauseRows(pauses, sessionIDs, nowMs) {
+  return pauses.flatMap(({ limit, sinceMs, untilMs, sessions }) => {
+    const waiting = sessionIDs.filter((id) => sessions.includes(id)).length;
+    if (waiting === 0)
+      return [];
+    const isOver = untilMs !== null && untilMs <= nowMs;
+    return [
+      limit ? { text: "Stopped", right: `${nameOf(limit.label)} ${formatPercent(limit.percent)}` } : { text: "Stopped by you", right: `since ${clockOf(sinceMs, nowMs)}` },
+      untilMs === null ? { text: "Until you let it go on", right: "" } : isOver ? { text: "Resumes in a moment", right: "" } : { text: `Resumes at ${clockOf(untilMs, nowMs)}`, right: `in ${formatResetCountdown(new Date(untilMs).toISOString(), nowMs)}` },
+      ...waiting > 1 ? [{ text: `${waiting} agents wait`, right: "" }] : []
+    ];
+  });
+}
+function nameOf(label) {
+  const [first = "", ...others] = label.split("·").map((part) => part.trim());
+  const name = first.replace(/ ?limit\b/i, "").replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase());
+  return [name, ...others.filter((part) => part !== "all models")].join(" ");
+}
+function clockOf(ms, nowMs) {
+  const day = formatResetDay(new Date(ms).toISOString());
+  return new Date(ms).toDateString() === new Date(nowMs).toDateString() ? day.slice(4) : day;
+}
+
 // src/types.ts
 var RPC_ID = "opencode-gauges";
 var CLAUDE_ID = "claude-agent";
@@ -178,111 +330,6 @@ function agentState(agent, isRunning, hasRunningAgents, lastPromptMs) {
   if (hasRunningAgents)
     return "waiting";
   return hasFailed(agent) && (agent.time.idle ?? agent.time.updated) >= lastPromptMs ? "failed" : null;
-}
-
-// src/format.ts
-var OLD_MS = 5 * 60000;
-var RECENT_MS = 10 * 60000;
-function formatNumber(value) {
-  return group(String(value));
-}
-function group(digits) {
-  const [whole, fraction] = digits.split(".");
-  return whole.replace(/\B(?=(\d{3})+$)/g, ",") + (fraction ? `.${fraction}` : "");
-}
-function formatTokens(value, isFull) {
-  if (isFull || value < 1000)
-    return formatNumber(value);
-  if (value < 9950)
-    return `${(Math.round(value / 100) / 10).toFixed(1)}K`;
-  if (value < 999500)
-    return `${Math.round(value / 1000)}K`;
-  if (value < 99950000)
-    return `${(Math.round(value / 1e5) / 10).toFixed(1)}M`;
-  return `${Math.round(value / 1e6)}M`;
-}
-function formatDollars(value) {
-  return `$${formatCents(value)}`;
-}
-function formatPercent(percent) {
-  if (percent > 0 && percent < 1)
-    return "<1%";
-  return `${percent < 100 ? Math.min(99, Math.round(percent)) : 100}%`;
-}
-function formatAmount({ value, unit }) {
-  if (!/^[A-Z]{3}$/.test(unit))
-    return `${formatNumber(Math.round(value * 100) / 100)} ${unit}`;
-  const symbol = { USD: "$", EUR: "€", GBP: "£", CNY: "¥" }[unit] ?? `${unit} `;
-  return `${value < 0 ? "-" : ""}${symbol}${formatCents(Math.abs(value))}`;
-}
-function formatCents(value) {
-  return group(value.toFixed(2));
-}
-function errorText({ name, error }) {
-  const isClaude = name === "Claude";
-  const service = isClaude ? "Anthropic" : name;
-  switch (error) {
-    case "no_credentials":
-      return isClaude ? "Not signed in: claude auth login" : "Not signed in: use /connect";
-    case "expired":
-      return isClaude ? "Signed out: claude auth login" : `${name} refused the login`;
-    case "rate_limited":
-      return "Rate limited, retrying later";
-    case "network":
-      return `Can't reach ${service}`;
-    case "format":
-      return `Unknown response from ${service}`;
-    case "no_server":
-      return "Add the plugin to opencode.jsonc";
-    case null:
-      return "";
-    default:
-      return `HTTP ${error.slice("http_".length)} from ${service}`;
-  }
-}
-function errorOf({ error, fetchedAtMs }, nowMs) {
-  const isRecent = fetchedAtMs !== null && nowMs - fetchedAtMs < RECENT_MS;
-  return error === "rate_limited" && isRecent ? null : error;
-}
-function planTitle({ name, fetchedAtMs }, nowMs) {
-  const ageMs = fetchedAtMs === null ? 0 : nowMs - fetchedAtMs;
-  return {
-    name: name === "Claude" ? "Claude plan" : name,
-    age: ageMs > OLD_MS ? ` · ${formatSpan(ageMs)} ago` : ""
-  };
-}
-function formatResetCountdown(resetsAt, nowMs) {
-  const deltaMs = resetsAt === null ? NaN : new Date(resetsAt).getTime() - nowMs;
-  if (!Number.isFinite(deltaMs))
-    return "--";
-  if (deltaMs <= 0)
-    return "now";
-  return formatSpan(deltaMs);
-}
-function formatSpan(ms) {
-  const minutes = Math.max(1, Math.floor(ms / 60000));
-  const hours = Math.floor(minutes / 60);
-  const [big, small] = hours >= 24 ? [`${Math.floor(hours / 24)}d`, hours % 24 && `${hours % 24}h`] : [hours && `${hours}h`, minutes % 60 && `${minutes % 60}m`];
-  return [big, small].filter(Boolean).join(" ");
-}
-function formatElapsed(ms) {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60)
-    return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60)
-    return `${minutes}m ${pad(seconds % 60)}s`;
-  return `${Math.floor(minutes / 60)}h ${pad(minutes % 60)}m`;
-}
-function pad(value) {
-  return String(value).padStart(2, "0");
-}
-var WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-function formatResetDay(resetsAt) {
-  const time = new Date(resetsAt);
-  if (Number.isNaN(time.getTime()))
-    return "--";
-  return `${WEEKDAYS[time.getDay()]} ${pad(time.getHours())}:${pad(time.getMinutes())}`;
 }
 
 // src/graphics.ts
@@ -582,14 +629,17 @@ function activityLines(store, now) {
   if (!root || !store.session(root))
     return [];
   const idle = !store.idle() ? [] : [{ kind: "idle", tone: "muted", text: "Idle", right: "" }];
-  return [...idle, ...sessionLines(store, root, now), ...agentLines(store, root, now)];
+  return [...idle, ...pauseLines(store, now), ...sessionLines(store, root, now), ...agentLines(store, root, now)];
+}
+function pauseLines(store, now) {
+  return store.pauses(now).map(({ text, right }) => ({ kind: "paused", tone: text.startsWith("Stopped") ? "paused" : "muted", text, right }));
 }
 function sessionLines(store, root, now) {
   const activity = store.tracker.get(root);
   const lines = [];
   if (store.isAsking(root)) {
     lines.push({ kind: "asking", tone: "asking", text: "Waiting for you", right: "" });
-  } else if (store.isRunning(root)) {
+  } else if (store.isAtWork(root)) {
     const tools = activity?.tools.filter((tool) => tool.name !== "subagent") ?? [];
     const speed = (chars) => ({
       values: activity ? speedOf(activity, SPEED_SLOTS, now) : [],
@@ -650,12 +700,12 @@ function agentLine(store, agent, state, now) {
   const round = lastRound(agent.time, store.tracker.get(agent.id), failed ? null : now);
   const used = store.roundTokens(agent.id);
   const tokens = used && newTokens(sumTokens(used.map((tokens) => ({ tokens }))));
-  const step = failed ? agent.outcome : store.isAsking(agent.id) ? "waiting for you" : state === "waiting" ? state : currentStep(store, agent.id);
+  const step = failed ? agent.outcome : store.isAsking(agent.id) ? "waiting for you" : store.isStopped(agent.id) ? "stopped" : state === "waiting" ? state : currentStep(store, agent.id);
   const isStill = !failed && !store.isMoving(agent.id);
   return {
     kind: "agent",
     agentID: agent.id,
-    tone: failed ? "danger" : isStill ? "asking" : "running",
+    tone: failed ? "danger" : !isStill ? "running" : store.isAsking(agent.id) || store.pauses(now).length === 0 ? "asking" : "paused",
     text: agent.title ?? "Subagent",
     right: isStill ? "" : formatElapsed(round.endMs - round.startMs),
     detail: {
@@ -769,6 +819,7 @@ function createStore(host) {
   const sessions = new Map;
   const running = new Set;
   const questions = new Map;
+  let pauses = [];
   const turns = new Map;
   const answered = new Map;
   const prompts = new Map;
@@ -1017,6 +1068,11 @@ function createStore(host) {
       host.changed();
   }
   function handle(type, data) {
+    if (type === PITSTOP_EVENT) {
+      pauses = readPauses(data);
+      host.changed();
+      return;
+    }
     if (type === SETTINGS_EVENT) {
       settings = data;
       host.changed();
@@ -1119,7 +1175,13 @@ function createStore(host) {
       host.changed();
   }
   const isAsking = (id) => running.has(id) && [...questions.values()].includes(id);
-  const isAtWork = (id) => running.has(id) && !isAsking(id);
+  const isStopped = (id) => running.has(id) && isHeld(pauses, id);
+  const isParked = (id) => {
+    const below = descendants(id).map((item) => item.id).filter((item) => running.has(item));
+    const { stream, tools = [] } = tracker.get(id) ?? {};
+    return below.some(isStopped) && !below.some(isAtWork) && !stream && tools.every((tool) => tool.name === "subagent");
+  };
+  const isAtWork = (id) => running.has(id) && !isAsking(id) && !isStopped(id) && !isParked(id);
   const family = (id) => [id, ...descendants(id).map((item) => item.id)];
   function descendants(rootID) {
     const below = (parentID, seen) => [...sessions.values()].filter((session) => session.parentID === parentID && !seen.has(session.id)).flatMap((session) => [session, ...below(session.id, seen.add(session.id))]);
@@ -1141,6 +1203,9 @@ function createStore(host) {
     },
     isRunning: (id) => running.has(id),
     isAsking,
+    isStopped,
+    isAtWork,
+    pauses: (nowMs) => routed ? pauseRows(pauses, family(routed).filter(isStopped), nowMs) : [],
     isMoving: (id) => family(id).some(isAtWork),
     busy: () => routed !== undefined && family(routed).some(isAtWork),
     idle: () => routed === undefined || !family(routed).some((id) => running.has(id)),
@@ -1378,7 +1443,7 @@ function createView(ui) {
     ]);
   }
   function mark(line) {
-    const icon = line.tone === "success" ? ui.icon("check", { size: 14, color: "status-success" }) : line.tone === "danger" ? ui.icon("circle-x", { size: 14, color: "status-danger" }) : line.tone === "asking" ? ui.icon("speech-bubble", { size: 14, color: "status-warning" }) : line.tone === "running" ? ui.loader({ size: 12 }) : null;
+    const icon = line.tone === "success" ? ui.icon("check", { size: 14, color: "status-success" }) : line.tone === "danger" ? ui.icon("circle-x", { size: 14, color: "status-danger" }) : line.tone === "asking" ? ui.icon("speech-bubble", { size: 14, color: "status-warning" }) : line.tone === "paused" ? ui.icon("clock", { size: 14, color: "status-warning" }) : line.tone === "running" ? ui.loader({ size: 12 }) : null;
     return ui.col({ w: 14, h: 16, center: true }, icon ? [icon] : []);
   }
   function activityLine(line, index, open) {
@@ -1505,16 +1570,23 @@ module.exports = plugin.defineWindow((ctx) => {
     const route = app.Route();
     store.open(sessionOnScreen()?.id, route.server ?? undefined);
   }
-  for (const prefix of ["session.", "form.", "permission.", SETTINGS_EVENT])
+  for (const prefix of ["session.", "form.", "permission.", SETTINGS_EVENT, PITSTOP_EVENT])
     server.OnEvent(prefix).Connect((event) => {
       store.handle(event.type, event.data);
       const { sessionID } = event.data;
       if (CHANGES.has(event.type) && sessionID === store.routed() && dialog.IsOpen(DETAILS))
         store.loadContext();
     });
+  async function loadPauses() {
+    const { ok, json } = await server.RpcAsync(PITSTOP_ID, "status", {});
+    if (ok)
+      store.handle(PITSTOP_EVENT, json?.output);
+  }
   server.Connected.Connect((up) => {
-    if (up)
-      follow();
+    if (!up)
+      return;
+    follow();
+    loadPauses();
   });
   models.Changed.Connect(() => {
     store.followProvider();
@@ -1601,7 +1673,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ticks = 0;
     else if (++ticks % LOOK_TICKS === 0)
       store.lookAtLimits();
-    const clock = clockKey(store.limits(), Date.now());
+    const clock = [clockKey(store.limits(), Date.now()), ...store.pauses(Date.now()).map(({ right }) => right)].join("|");
     if (!store.busy() && clock === drawnClock)
       return;
     drawnClock = clock;
@@ -1614,5 +1686,6 @@ module.exports = plugin.defineWindow((ctx) => {
   });
   ctx.Disposing.Connect(() => task.cancel(timer));
   follow();
+  loadPauses();
   tick();
 });

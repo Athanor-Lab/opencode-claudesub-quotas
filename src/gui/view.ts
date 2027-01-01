@@ -303,9 +303,11 @@ export function createView(ui: Ui) {
           ? ui.icon("circle-x", { size: 14, color: "status-danger" })
           : line.tone === "asking"
             ? ui.icon("speech-bubble", { size: 14, color: "status-warning" })
-            : line.tone === "running"
-              ? ui.loader({ size: 12 })
-              : null;
+            : line.tone === "paused"
+              ? ui.icon("clock", { size: 14, color: "status-warning" })
+              : line.tone === "running"
+                ? ui.loader({ size: 12 })
+                : null;
     return ui.col({ w: 14, h: 16, center: true }, icon ? [icon] : []);
   }
 

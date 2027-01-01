@@ -16,12 +16,16 @@ import { truncateEnd, truncateStart } from "./columns.js";
 import { descendants } from "./family.js";
 import { formatElapsed, formatTokens } from "./format.js";
 import { FRAME_MS, sparkline, spinner } from "./graphics.js";
+import { isHeld, pauseRows, type Pause } from "./pause.js";
 import { lastRound } from "./round.js";
 import { createRoundReader } from "./round-reader.js";
 import { newTokens, sumTokens } from "./session.js";
 
 const MAX_TOOLS = 3;
 const ASKING = "waiting for you";
+const HELD = "stopped";
+/** While opencode-pitstop holds everything, only the time left changes. */
+const HELD_TICK_MS = 10_000;
 
 type Tone = "info" | "warning" | "success" | "error" | "label";
 
@@ -38,7 +42,7 @@ interface Line {
 }
 
 /** Shows what the session and its subagents are doing, live. */
-export function ActivityCard(props: { sessionID: string; tracker: ActivityTracker; fullTokens: boolean }) {
+export function ActivityCard(props: { sessionID: string; tracker: ActivityTracker; fullTokens: boolean; pauses?: readonly Pause[] }) {
   const context = usePlugin();
   const { session: sessions } = context.data;
   const [now, setNow] = createSignal(Date.now());
@@ -54,7 +58,14 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
   /** For OpenCode a session still runs while a question or a permission waits for the user. */
   const isAsking = (id: string) =>
     isRunning(id) && Boolean(sessions.form.list(id)?.length || sessions.permission.list(id)?.length);
-  const isAtWork = (id: string) => isRunning(id) && !isAsking(id);
+  const isStopped = (id: string) => isRunning(id) && isHeld(props.pauses ?? [], id);
+  /** A session that only waits for its subagents, when they are stopped. */
+  const isParked = (id: string) => {
+    const below = descendants(sessions, id).filter(isRunning);
+    const { stream, tools = [] } = props.tracker.get(id) ?? {};
+    return below.some(isStopped) && !below.some(isAtWork) && !stream && tools.every((tool) => tool.name === "subagent");
+  };
+  const isAtWork = (id: string): boolean => isRunning(id) && !isAsking(id) && !isStopped(id) && !isParked(id);
   const agents = createMemo(() => descendants(sessions, props.sessionID));
   const isIdle = createMemo(() => ![props.sessionID, ...agents()].some(isRunning));
 
@@ -73,8 +84,26 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
     timer = undefined;
   }
   onCleanup(stopTimer);
+  const isPaused = createMemo(() => [props.sessionID, ...agents()].some(isStopped));
+  createEffect(() => {
+    if (!isPaused()) return;
+    setNow(Date.now());
+    const slow = setInterval(() => setNow(Date.now()), HELD_TICK_MS);
+    onCleanup(() => clearInterval(slow));
+  });
 
-  const lines = createMemo(() => [...sessionLines(now()), ...agentLines(now())]);
+  const lines = createMemo(() => [...pauseLines(now()), ...sessionLines(now()), ...agentLines(now())]);
+
+  function pauseLines(time: number): Line[] {
+    const held = [props.sessionID, ...agents()].filter(isStopped);
+    return pauseRows(props.pauses ?? [], held, time).map(({ text, right }, index) => ({
+      icon: index === 0 ? "\u2016" : " ",
+      tone: "warning",
+      text: text.toLowerCase(),
+      right,
+      rightTone: index === 0 ? "warning" : "label",
+    }));
+  }
 
   function sessionLines(time: number): Line[] {
     const activity = props.tracker.get(props.sessionID);
@@ -82,7 +111,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
 
     if (isAsking(props.sessionID)) {
       result.push({ icon: "?", tone: "warning", text: ASKING, right: "", rightTone: "label" });
-    } else if (isRunning(props.sessionID)) {
+    } else if (isAtWork(props.sessionID)) {
       const tools = activity?.tools.filter((tool) => tool.name !== "subagent") ?? [];
       const speed = activity ? sparkline(speedOf(activity, SPEED_SAMPLES, time), SPEED_SAMPLES) : "";
       for (const tool of tools.slice(0, MAX_TOOLS)) {
@@ -135,8 +164,8 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
       const failed = state === "failed";
       const round = lastRound(session.time, props.tracker.get(id), failed ? null : time);
       const elapsed = formatElapsed(round.endMs - round.startMs);
-      const step = failed ? session.outcome : isAsking(id) ? ASKING : state === "waiting" ? state : currentStep(id);
-      // Nothing moves while everything below waits for the user.
+      const step = failed ? session.outcome : isAsking(id) ? ASKING : isStopped(id) ? HELD : state === "waiting" ? state : currentStep(id);
+      // Nothing moves while everything below waits for the user, or is stopped.
       const isStill = !failed && ![id, ...descendants(sessions, id)].some(isAtWork);
       const used = tokensOf(id, round);
       const tokens = used && newTokens(sumTokens(used.map((tokens) => ({ tokens }))));
@@ -146,7 +175,7 @@ export function ActivityCard(props: { sessionID: string; tracker: ActivityTracke
           icon: "\u2699",
           tone: "warning",
           text: session.title ?? "subagent",
-          right: isStill ? "?" : `${failed ? "\u2717" : spinner(time)} ${elapsed}`,
+          right: isStill ? (isAsking(id) || !isPaused() ? "?" : "\u2016") : `${failed ? "\u2717" : spinner(time)} ${elapsed}`,
           rightTone: failed ? "error" : isStill ? "warning" : "info",
         },
         {

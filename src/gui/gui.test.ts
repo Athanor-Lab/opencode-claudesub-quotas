@@ -136,6 +136,8 @@ async function start(
     context?: object;
     /** What a session asks the user when the window opens. */
     questions?: Record<string, object[]>;
+    /** What opencode-pitstop says when the window opens. */
+    pitstop?: object;
   } = {},
 ) {
   const sessions: Record<string, any> = {
@@ -201,6 +203,11 @@ async function start(
     Server: {
       RequestAsync: async (_: string, path: string) => ({ ok: true, status: 200, json: get(path) }),
       RpcAsync: async (rpc: string, method: string, input: any) => {
+        if (rpc === "opencode-pitstop") {
+          expect([method, input]).toEqual(["status", {}]);
+          // Not everyone has it.
+          return options.pitstop ? { ok: true, status: 200, json: { output: options.pitstop } } : { ok: false, status: 404 };
+        }
         expect(rpc).toBe("opencode-gauges");
         if (method === "limits") asked.push(input);
         if (options.serverPart === false) return { ok: false, status: 404 };
@@ -545,6 +552,27 @@ describe("activity", () => {
     await app.emit("permission.replied", { requestID: "per_1", sessionID: "child" });
     await app.emit("form.cancelled", { id: "frm_1", sessionID: "root" });
     expect(card(app.draw(), "Activity")).not.toContain("Waiting for you");
+    expect(loaders()).toBe(2);
+  });
+
+  test("says when opencode-pitstop lets the work go on, and stands still", async () => {
+    const stop = { limit: { label: "5-hour limit", percent: 98 }, sinceMs: NOW, untilMs: NOW + 7_830_000, sessions: ["child"] };
+    const app = await start({ pitstop: { stops: [stop] }, working: { child: [] }, busyMs: NOW });
+    const loaders = () => all(app.draw()).filter((item) => item.type === "loader").length;
+    await app.emit("session.execution.started", { sessionID: "root" });
+    await app.emit("session.tool.input.started", { sessionID: "root", id: "call_1", name: "subagent" });
+    const words = card(app.draw(), "Activity");
+    expect(words.slice(1, 3)).toEqual(["Stopped", "5-hour 98%"]);
+    expect(words[3]).toStartWith("Resumes at ");
+    expect(words).toContain("in 2h 10m");
+    expect(words).toContain("general \u00b7 stopped");
+    expect(words).not.toContain("Working");
+    expect(loaders()).toBe(0);
+
+    await app.emit("rpc.opencode-pitstop.changed", { stops: [{ ...stop, sessions: ["root", "child"] }] });
+    expect(card(app.draw(), "Activity")).toContain("2 agents wait");
+    await app.emit("rpc.opencode-pitstop.changed", { stops: [] });
+    expect(card(app.draw(), "Activity")).toContain("Working");
     expect(loaders()).toBe(2);
   });
 

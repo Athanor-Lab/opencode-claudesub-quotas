@@ -4,6 +4,10 @@ What changed for the people who use the plugin. The rules for the numbers are in
 
 ## Unreleased
 
+### Added
+
+- With [opencode-pitstop](https://github.com/Athanor-Lab/opencode-pitstop), the Activity card says why the work is stopped, at what time it resumes and in how long. Without it nothing changes.
+
 ### Changed
 
 - Every limit has its bar, also one for a single model that you haven't used yet.

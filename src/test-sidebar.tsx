@@ -78,6 +78,7 @@ export function createContext(options: Record<string, unknown> = {}) {
     asked: [] as Array<{ id: string; maxAgeMs: number | null }>,
     settings: { fullTokens: false } as Settings,
     isBroken: false,
+    pitstop: null as object | null,
     /** What fills a session's context. An older OpenCode can't tell. */
     contextUsage: async (_input: { sessionID: string }): Promise<object> => Promise.reject(new Error("HTTP 404")),
   };
@@ -149,7 +150,12 @@ export function createContext(options: Record<string, unknown> = {}) {
           return { data: all.slice(from, from + 2), cursor: { next: from + 2 < all.length ? String(from + 2) : null } };
         },
       },
-      rpc: () => ({
+      rpc: ({ id }: { id: string }) => ({
+        // opencode-pitstop, which not everyone has.
+        status: async () => {
+          if (id !== "opencode-pitstop" || !server.pitstop) throw new Error("rpc.not_found");
+          return server.pitstop;
+        },
         limits: async (input: { id: string; maxAgeMs: number | null }) => {
           server.asked.push(input);
           return { state: server.limits(input.id) };

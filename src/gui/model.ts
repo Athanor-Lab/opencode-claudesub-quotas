@@ -41,10 +41,10 @@ export interface SessionCard {
   longestReply: string;
 }
 
-export type Tone = "running" | "asking" | "success" | "danger" | "muted";
+export type Tone = "running" | "asking" | "paused" | "success" | "danger" | "muted";
 
 export interface Line {
-  kind: "tool" | "reply" | "reasoning" | "working" | "asking" | "idle" | "file" | "more" | "agent";
+  kind: "tool" | "reply" | "reasoning" | "working" | "asking" | "paused" | "idle" | "file" | "more" | "agent";
   tone: Tone;
   text: string;
   right: string;
@@ -155,7 +155,12 @@ export function activityLines(store: Store, now: number): Line[] {
   const root = store.routed();
   if (!root || !store.session(root)) return [];
   const idle: Line[] = !store.idle() ? [] : [{ kind: "idle", tone: "muted", text: "Idle", right: "" }];
-  return [...idle, ...sessionLines(store, root, now), ...agentLines(store, root, now)];
+  return [...idle, ...pauseLines(store, now), ...sessionLines(store, root, now), ...agentLines(store, root, now)];
+}
+
+/** Why everything stands still, and when it goes on. */
+function pauseLines(store: Store, now: number): Line[] {
+  return store.pauses(now).map(({ text, right }) => ({ kind: "paused", tone: text.startsWith("Stopped") ? "paused" : "muted", text, right }));
 }
 
 function sessionLines(store: Store, root: string, now: number): Line[] {
@@ -164,7 +169,7 @@ function sessionLines(store: Store, root: string, now: number): Line[] {
 
   if (store.isAsking(root)) {
     lines.push({ kind: "asking", tone: "asking", text: "Waiting for you", right: "" });
-  } else if (store.isRunning(root)) {
+  } else if (store.isAtWork(root)) {
     const tools = activity?.tools.filter((tool) => tool.name !== "subagent") ?? [];
     const speed = (chars: number) => ({
       values: activity ? speedOf(activity, SPEED_SLOTS, now) : [],
@@ -233,15 +238,17 @@ function agentLine(store: Store, agent: SessionInfo, state: AgentState, now: num
     ? agent.outcome
     : store.isAsking(agent.id)
       ? "waiting for you"
-      : state === "waiting"
-        ? state
-        : currentStep(store, agent.id);
-  // Nothing moves while everything below waits for the user.
+      : store.isStopped(agent.id)
+        ? "stopped"
+        : state === "waiting"
+          ? state
+          : currentStep(store, agent.id);
+  // Nothing moves while everything below waits for the user, or is stopped.
   const isStill = !failed && !store.isMoving(agent.id);
   return {
     kind: "agent",
     agentID: agent.id,
-    tone: failed ? "danger" : isStill ? "asking" : "running",
+    tone: failed ? "danger" : !isStill ? "running" : store.isAsking(agent.id) || store.pauses(now).length === 0 ? "asking" : "paused",
     text: agent.title ?? "Subagent",
     right: isStill ? "" : formatElapsed(round.endMs - round.startMs),
     detail: {

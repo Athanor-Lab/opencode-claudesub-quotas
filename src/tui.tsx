@@ -6,7 +6,8 @@ import { createActivityTracker, createReplyWatcher } from "./activity.js";
 import { PlanCard, SessionCard } from "./cards.js";
 import { planTitle, renderPanel } from "./format.js";
 import { createEarlierReader } from "./models-reader.js";
-import { Quotas, type LimitsOutput, type SettingsInput } from "./rpc.js";
+import { PITSTOP_EVENT, readPauses, type Pause } from "./pause.js";
+import { PitStop, Quotas, type LimitsOutput, type SettingsInput } from "./rpc.js";
 import { loadPrices } from "./pricing.js";
 import { SessionDialog } from "./session-dialog.js";
 import type { Prices } from "./session.js";
@@ -45,6 +46,7 @@ export default Plugin.define({
     const [states, setStates] = createSignal<Record<string, QuotaState | null>>({});
     const [now, setNow] = createSignal(Date.now());
     // Null until the server part tells it.
+    const [pauses, setPauses] = createSignal<readonly Pause[]>([]);
     const [fullTokens, setFullTokens] = createSignal<boolean | null>(null);
     const [prices, setPrices] = createSignal<Prices>(new Map());
     const { session: sessions } = context.data;
@@ -98,6 +100,9 @@ export default Plugin.define({
     }
 
     void loadPrices().then(setPrices);
+    // Only what it says from now on is an event.
+    const pitstop = context.client.rpc(PitStop);
+    void pitstop.status({}).then((status) => setPauses(readPauses(status)), () => {});
     void syncSettings();
     // Also when the session changes to a model of another provider.
     createEffect(on(current, (id) => void update(id, STARTUP_MAX_AGE_MS)));
@@ -109,6 +114,7 @@ export default Plugin.define({
     );
     const unsubscribe = context.data.listen(({ details }) => {
       tracker.handle(details, Date.now());
+      if (details.type === PITSTOP_EVENT) setPauses(readPauses(details.data));
       if (details.type === SETTINGS_EVENT) setFullTokens((details.data as Settings).fullTokens);
       if (settings.refreshSeconds === 0 && endsReply(details)) {
         void update(providerOf((details.data as { sessionID: string }).sessionID), REPLY_MIN_AGE_MS);
@@ -142,7 +148,7 @@ export default Plugin.define({
             earlierOf={earlierOf}
             onOpen={() => showDetails(input.sessionID)}
           />
-          <ActivityCard sessionID={input.sessionID} tracker={tracker} fullTokens={fullTokens() === true} />
+          <ActivityCard sessionID={input.sessionID} tracker={tracker} fullTokens={fullTokens() === true} pauses={pauses()} />
         </box>
       ),
     });

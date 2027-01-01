@@ -2,6 +2,7 @@
  * The window half of the plugin in OpenCode Desktop: the Session, Activity and plan cards in
  * a column at the right of the window. `bun run build:gui` bundles it into `gui/init.js`.
  */
+import { PITSTOP_EVENT, PITSTOP_ID } from "../pause.js";
 import { RPC_ID, SETTINGS_EVENT } from "../types.js";
 import type { Task, Ui, WindowContext } from "./host.js";
 import { activityLines, clockKey, planCard, sessionCard, sessionDetails } from "./model.js";
@@ -67,14 +68,21 @@ module.exports = plugin.defineWindow((ctx) => {
     void store.open(sessionOnScreen()?.id, route.server ?? undefined);
   }
 
-  for (const prefix of ["session.", "form.", "permission.", SETTINGS_EVENT])
+  for (const prefix of ["session.", "form.", "permission.", SETTINGS_EVENT, PITSTOP_EVENT])
     server.OnEvent(prefix).Connect((event) => {
       store.handle(event.type, event.data);
       const { sessionID } = event.data as { sessionID?: string };
       if (CHANGES.has(event.type) && sessionID === store.routed() && dialog.IsOpen(DETAILS)) void store.loadContext();
     });
+  /** Only what opencode-pitstop says from now on is an event. Without it there are no pauses. */
+  async function loadPauses(): Promise<void> {
+    const { ok, json } = await server.RpcAsync(PITSTOP_ID, "status", {});
+    if (ok) store.handle(PITSTOP_EVENT, (json as { output?: unknown } | undefined)?.output);
+  }
   server.Connected.Connect((up) => {
-    if (up) follow();
+    if (!up) return;
+    follow();
+    void loadPauses();
   });
   models.Changed.Connect(() => {
     store.followProvider();
@@ -173,7 +181,7 @@ module.exports = plugin.defineWindow((ctx) => {
     // Also while it waits: opencode-pitstop stops a reply because of numbers newer than these.
     if (store.idle()) ticks = 0;
     else if (++ticks % LOOK_TICKS === 0) void store.lookAtLimits();
-    const clock = clockKey(store.limits(), Date.now());
+    const clock = [clockKey(store.limits(), Date.now()), ...store.pauses(Date.now()).map(({ right }) => right)].join("|");
     if (!store.busy() && clock === drawnClock) return;
     drawnClock = clock;
     changed.Fire();
@@ -185,5 +193,6 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.Disposing.Connect(() => task.cancel(timer));
 
   follow();
+  void loadPauses();
   tick();
 });
