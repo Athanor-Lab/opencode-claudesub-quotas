@@ -35,7 +35,8 @@
   "exports": {
     ".": "./index.ts",
     "./tui": "./tui.ts",
-    "./gui-experimental": "./gui/plugin.toml"
+    "./gui-experimental": "./gui/plugin.toml",
+    "./limits": "./src/reader.ts"
   },
   "files": [
     "index.ts",

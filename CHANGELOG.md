@@ -7,6 +7,7 @@ What changed for the people who use the plugin. The rules for the numbers are in
 ### Added
 
 - With [opencode-pitstop](https://github.com/Athanor-Lab/opencode-pitstop), the Activity card says why the work is stopped, at what time it resumes and in how long. Without it nothing changes.
+- Other plugins can read the limits from `opencode-gauges/limits`, also where this plugin isn't loaded.
 
 ### Changed
 
