@@ -201,6 +201,11 @@ test("a click on the card opens it, and only then it says so", async () => {
   ));
   await rows();
   await screen.mockMouse.moveTo(6, 2);
+  // While the card loads, its rows are made again, and a click can fall between the old ones and the new ones.
+  for (let hit = -1; hit !== (hit = screen.renderer.hitTest(6, 2)) || hit === 0; ) {
+    await Bun.sleep(40);
+    await screen.renderOnce();
+  }
   await screen.renderOnce();
   expect(screen.captureCharFrame()).toContain("click for details");
   await screen.mockMouse.click(6, 2);
