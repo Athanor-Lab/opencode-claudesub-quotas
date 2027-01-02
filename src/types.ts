@@ -61,6 +61,8 @@ export interface QuotaState {
   fetchedAtMs: number | null;
   /** Why the last fetch failed, or null when it succeeded. */
   error: QuotaError | null;
+  /** The provider sells plans with limits, and not only credits. opencode-pitstop needs it while there are no rows. */
+  hasLimits?: boolean;
 }
 
 export type FetchResult =

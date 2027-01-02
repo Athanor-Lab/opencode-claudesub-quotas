@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fetchUsage } from "./api.js";
 import { connectorOf, fetchLimits } from "./providers/fetch.js";
+import { PLANS } from "./providers/plans.js";
 import type { Credential } from "./providers/types.js";
 import { CLAUDE_ID, type FetchResult, type QuotaState } from "./types.js";
 
@@ -67,7 +68,8 @@ export function createLimits({ file = CACHE_FILE, fetchClaude = fetchUsage }: Op
 
     // An account without limits has nothing to show. While nothing is known yet, the card says so.
     const { state } = entry;
-    return state.rows.length === 0 && state.fetchedAtMs !== null && !state.error ? null : state;
+    if (state.rows.length === 0 && state.fetchedAtMs !== null && !state.error) return null;
+    return { ...state, hasLimits: !connector || PLANS.includes(connector) };
   }
 
   async function update(entry: Entry, maxAgeMs: number, run: () => Promise<FetchResult>): Promise<void> {

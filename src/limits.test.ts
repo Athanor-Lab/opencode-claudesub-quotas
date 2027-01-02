@@ -93,6 +93,16 @@ test("what an older version saved isn't used, because it doesn't say what each l
   }
 });
 
+test("says which providers can have limits, also when none was ever read", async () => {
+  pretend(401);
+  const limits = createLimits({ file: null, fetchClaude: async () => ({ ok: false, error: "expired" }) });
+  const plan = async (): Promise<Credential> => ({ type: "oauth", access: "a", refresh: "r" });
+  for (const id of [CLAUDE_ID, "openai", "github-copilot", "zai-coding-plan", "nano-gpt"])
+    expect(await limits.get(id, 0, plan)).toMatchObject({ rows: [], fetchedAtMs: null, error: "expired", hasLimits: true });
+  for (const id of ["deepseek", "moonshotai", "poe", "openrouter"])
+    expect(await limits.get(id, 0, key("a"))).toMatchObject({ rows: [], fetchedAtMs: null, error: "expired", hasLimits: false });
+});
+
 test("Claude's limits come from Claude Code's login", async () => {
   const fetchClaude = async (): Promise<FetchResult> => ({ ok: false, error: "no_credentials" });
   const state = await createLimits({ file: null, fetchClaude }).get(CLAUDE_ID, 0, nobody);
