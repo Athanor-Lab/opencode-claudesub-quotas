@@ -4,9 +4,11 @@ What changed for the people who use the plugin. The rules for the numbers are in
 
 ## Unreleased
 
+## 0.8.0 (2027-01-02)
+
 ### Added
 
-- See the active Claude profile's limits in `/quota` and the cards when you use [Meridian](docs/meridian.md), whatever you named the provider in OpenCode. With extra usage turned on, the card says how much was spent on it too. Thanks to [@eerokaan](https://github.com/eerokaan) ([#28](https://github.com/Athanor-Lab/opencode-gauges/pull/28)).
+- See the active Claude profile's limits in `/quota` and the cards when you use [Meridian](https://github.com/Athanor-Lab/opencode-gauges/blob/master/docs/meridian.md), whatever you named the provider in OpenCode. With extra usage turned on, the card says how much was spent on it too. Thanks to [@eerokaan](https://github.com/eerokaan) ([#28](https://github.com/Athanor-Lab/opencode-gauges/pull/28)).
 
 ## 0.7.0 (2027-01-02)
 
