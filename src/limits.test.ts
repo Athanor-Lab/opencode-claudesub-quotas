@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createLimits } from "./limits.js";
@@ -74,6 +74,22 @@ test("remembers the limits on disk, never the keys", async () => {
     expect(asked).toBe(1);
   } finally {
     await rm(folder, { recursive: true });
+  }
+});
+
+test("what an older version saved isn't used, because it doesn't say what each limit counts", async () => {
+  const home = await mkdtemp(join(tmpdir(), "quota-"));
+  try {
+    const folder = join(home, ".cache", "opencode-gauges");
+    const rows = [{ id: "one", label: "5-hour \u00b7 GPT-5.3-Codex-Spark", percent: 99, resetsAt: null, severity: "critical" }];
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "limits-v4.json"), JSON.stringify({ [CLAUDE_ID]: { state: { name: "Claude", rows, plan: null, fetchedAtMs: 1 }, blockedUntilMs: 0 } }));
+    const code = `const { createLimits } = await import(${JSON.stringify(join(import.meta.dir, "limits.ts"))});
+      console.log((await createLimits().get("${CLAUDE_ID}", null, async () => undefined)).rows.length);`;
+    const child = Bun.spawn([process.execPath, "-e", code], { env: { ...process.env, HOME: home, USERPROFILE: home }, stdout: "pipe" });
+    expect((await new Response(child.stdout).text()).trim()).toBe("0");
+  } finally {
+    await rm(home, { recursive: true });
   }
 });
 

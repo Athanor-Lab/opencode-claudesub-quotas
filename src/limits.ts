@@ -7,7 +7,8 @@ import { connectorOf, fetchLimits } from "./providers/fetch.js";
 import type { Credential } from "./providers/types.js";
 import { CLAUDE_ID, type FetchResult, type QuotaState } from "./types.js";
 
-const CACHE_FILE = join(homedir(), ".cache", "opencode-gauges", "limits-v4.json");
+/** Count up when `QuotaRow` says something new that older rows would get wrong. */
+const CACHE_FILE = join(homedir(), ".cache", "opencode-gauges", "limits-v5.json");
 const RETRY_AFTER_ERROR_MS = 60_000;
 
 interface Entry {
