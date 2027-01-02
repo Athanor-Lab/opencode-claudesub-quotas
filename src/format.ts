@@ -62,6 +62,8 @@ export function errorText({ name, error }: Pick<QuotaState, "name" | "error">): 
       return isClaude ? "Signed out: claude auth login" : `${name} refused the login`;
     case "rate_limited":
       return "Rate limited, retrying later";
+    case "unread":
+      return `${name} has no numbers yet`;
     case "network":
       return `Can't reach ${service}`;
     case "format":
@@ -75,10 +77,10 @@ export function errorText({ name, error }: Pick<QuotaState, "name" | "error">): 
   }
 }
 
-/** What went wrong and still matters. Being rate limited doesn't while the numbers are recent. */
+/** What went wrong and still matters. What passes by itself doesn't while the numbers are recent. */
 export function errorOf({ error, fetchedAtMs }: QuotaState, nowMs: number): QuotaState["error"] {
   const isRecent = fetchedAtMs !== null && nowMs - fetchedAtMs < RECENT_MS;
-  return error === "rate_limited" && isRecent ? null : error;
+  return (error === "rate_limited" || error === "unread") && isRecent ? null : error;
 }
 
 /** The title of a plan's card, with the age of its numbers when they are old. */

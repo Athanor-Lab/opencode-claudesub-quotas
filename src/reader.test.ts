@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { planTitle, renderPanel } from "./format.js";
+import { errorOf, planTitle, renderPanel } from "./format.js";
 import { createLimits } from "./limits.js";
 import { createLimitsReader, type Integrations } from "./reader.js";
 
@@ -98,6 +98,46 @@ test("only listed providers use Meridian, with their own settings and no saved s
     "https://work.example.com/v1/usage/quota Bearer x",
     "https://other.example.com/v1/usage/quota Bearer x",
   ]);
+});
+
+test("OpenCode's own anthropic provider, pointed at Meridian as its guide says, can be listed too", async () => {
+  const urls: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    urls.push(url);
+    return Response.json({ buckets: [{ type: "seven_day", utilization: 0.31 }] });
+  }) as unknown as typeof fetch;
+  const read = createLimitsReader({
+    ...pretend({ anthropic: { type: "key", key: "a real Anthropic key" } }),
+    options: { meridian: ["anthropic"] },
+    provider: { get: async () => ({ data: { settings: { baseURL: "http://127.0.0.1:3456/v1", apiKey: "x" } } }) },
+  }, createLimits({ file: null }));
+  expect((await read("anthropic", 0)).state).toMatchObject({ name: "Meridian", rows: [{ percent: 31 }] });
+  expect(urls).toEqual(["http://127.0.0.1:3456/v1/usage/quota"]);
+});
+
+test("a Meridian that couldn't read the limits keeps the last ones and says so", async () => {
+  const unread = { buckets: [], extraUsage: null, sources: { oauth: null, sdk: { entryCount: 0 } }, asOf: null };
+  let body: object = unread;
+  globalThis.fetch = (async () => Response.json(body)) as unknown as typeof fetch;
+  const read = createLimitsReader({
+    ...pretend({}),
+    options: { meridian: ["work"] },
+    provider: { get: async () => ({ data: { settings: { baseURL: "https://proxy.example.com/v1", apiKey: "x" } } }) },
+  }, createLimits({ file: null }));
+  // Right after it starts there is nothing yet: the card says so, and asks again later.
+  const first = (await read("work", 0)).state!;
+  expect(first).toMatchObject({ rows: [], fetchedAtMs: null, error: "unread", hasLimits: true });
+  expect(renderPanel(first, Date.now())).toContain("Meridian has no numbers yet");
+  body = { buckets: [{ type: "seven_day", utilization: 0.31 }], sources: { oauth: { fetchedAt: 1 }, sdk: { entryCount: 0 } } };
+  expect((await read("work", 0)).state).toMatchObject({ rows: [{ percent: 31 }], error: null });
+  body = unread;
+  const later = (await read("work", 0)).state!;
+  expect(later).toMatchObject({ rows: [{ percent: 31 }], error: "unread" });
+  // On the card it matters only when the numbers get old.
+  expect([errorOf(later, Date.now()), errorOf(later, Date.now() + 3_600_000)]).toEqual([null, "unread"]);
+  // An account that was read, and has no limits, has nothing to show.
+  body = { buckets: [], sources: { oauth: { fetchedAt: 1 }, sdk: { entryCount: 0 } } };
+  expect((await read("work", 0)).state?.error ?? null).toBeNull();
 });
 
 test("lists the Meridian setting to check without echoing private values", async () => {

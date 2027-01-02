@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { fetchLimits } from "./fetch.js";
 import { meridianProvider } from "./meridian.js";
+import type { QuotaRow } from "../types.js";
 
 const realFetch = globalThis.fetch;
 afterEach(() => void (globalThis.fetch = realFetch));
@@ -125,4 +126,20 @@ test("distinguishes malformed answers from missing readings and never invents us
     null, {}, { type: "five_hour", utilization: -1 }, { type: "seven_day", utilization: "unknown" },
     { type: "seven_day", utilization: null }, { type: "unknown", utilization: 0.5 },
   ] }, "work")).toEqual({ rows: [] });
+});
+
+test("shows what was spent on extra usage, because Claude can count a proxy's requests there", () => {
+  const source = configured().connector.sources[0]!;
+  const read = (extraUsage: unknown) => {
+    const { rows } = source.read({ buckets: [{ type: "seven_day", utilization: 0.31 }], extraUsage }, "work") as { rows: QuotaRow[] };
+    return rows.map(({ label, percent, amount }) => ({ label, percent, amount }));
+  };
+  const weekly = { label: "Weekly \u00b7 all models", percent: 31, amount: undefined };
+  const spent = { isEnabled: true, monthlyLimit: 50, usedCredits: 12.4, utilization: 24.8, currency: "EUR", exponent: 2 };
+  expect(read(spent)).toEqual([weekly, { label: "Extra usage", percent: null, amount: { value: 12.4, unit: "EUR" } }]);
+  expect(read({ ...spent, usedCredits: 0 })).toEqual([weekly, { label: "Extra usage", percent: null, amount: { value: 0, unit: "EUR" } }]);
+  // Turned off, or from a Meridian that still counted in cents and doesn't say so.
+  for (const other of [{ ...spent, isEnabled: false }, { ...spent, exponent: undefined }, { ...spent, usedCredits: null }, null, undefined, "no"]) {
+    expect(read(other)).toEqual([weekly]);
+  }
 });

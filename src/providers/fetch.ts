@@ -34,6 +34,7 @@ export async function fetchLimits(connector: Connector, id: string, credential: 
       continue;
     }
     if (outcome === "refused") return { ok: false, error: "expired" };
+    if (outcome === "unread") return { ok: false, error: outcome };
     if (!outcome) return { ok: false, error: "format" };
     rows.push(...outcome.rows);
     plan ??= outcome.plan ?? null;

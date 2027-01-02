@@ -53,6 +53,8 @@ function errorText({ name, error }) {
       return isClaude ? "Signed out: claude auth login" : `${name} refused the login`;
     case "rate_limited":
       return "Rate limited, retrying later";
+    case "unread":
+      return `${name} has no numbers yet`;
     case "network":
       return `Can't reach ${service}`;
     case "format":
@@ -67,7 +69,7 @@ function errorText({ name, error }) {
 }
 function errorOf({ error, fetchedAtMs }, nowMs) {
   const isRecent = fetchedAtMs !== null && nowMs - fetchedAtMs < RECENT_MS;
-  return error === "rate_limited" && isRecent ? null : error;
+  return (error === "rate_limited" || error === "unread") && isRecent ? null : error;
 }
 function planTitle({ name, fetchedAtMs, rows }, nowMs) {
   if (name === "Meridian" && fetchedAtMs !== null) {
