@@ -21,6 +21,8 @@ The number goes up when a release is made, not at every commit.
 
 ## Releases
 
+Releases are few, and each one is worth updating for. A change is merged when it's ready and waits under `Unreleased`, until there are several: more than one fix, and better with more than one contribution from outside. Nothing is released for a single change, except for a security problem or something that stops the plugin from working.
+
 1. In a pull request, write the number in `package.json` and `gui/plugin.toml`, and turn `Unreleased` in `CHANGELOG.md` into `## 0.5.1 (2027-01-15)` with a new empty `Unreleased` above it.
 2. Once it's merged, tag that commit on `master` as `v0.5.1` and push the tag.
 
