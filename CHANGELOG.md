@@ -4,8 +4,13 @@ What changed for the people who use the plugin. The rules for the numbers are in
 
 ## Unreleased
 
+### Added
+
+- When Claude's limits can't be read, for example because the login has expired, they come from Claude's own replies. You don't have to do anything.
+
 ### Fixed
 
+- A login of Claude that is refused before its time is renewed and tried again by itself.
 - opencode-pitstop stops for ChatGPT's limits of a single model, such as the ones of GPT-5.3-Codex-Spark, only the agents that use that model. The cards are the same as before.
 - It no longer stops anyone for a limit that has nothing to do with messages: NanoGPT's images, Copilot's completions and the tools of the GLM Coding Plan. The cards still show them. It needs the next version of opencode-pitstop.
 - opencode-pitstop can tell you when a plan's limits can't be read, also if they never were. It needs its next version too.

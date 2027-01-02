@@ -43,6 +43,24 @@ export function parseUsage(body: unknown): QuotaRow[] | null {
   return rows.length > 0 ? rows : null;
 }
 
+/**
+ * Turns the limits that Claude Code hears with a reply into rows, named as the others. They come
+ * without asking for them, and only for the limits that count every model. Empty when there are none.
+ */
+export function parseReply(rateLimit: unknown): QuotaRow[] {
+  if (!isObject(rateLimit)) return [];
+  const { unifiedWindows, rateLimitType, utilization, resetsAt } = rateLimit;
+  // An older Claude Code tells only the limit that is nearest to its end.
+  const windows = isObject(unifiedWindows) ? unifiedWindows : { [String(rateLimitType)]: { utilization, resetsAt } };
+  return BUCKETS.flatMap(([key, label]) => {
+    const window = windows[key];
+    if (!isObject(window) || typeof window["utilization"] !== "number") return [];
+    const seconds = window["resetsAt"];
+    const resets_at = typeof seconds === "number" ? new Date(seconds * 1000).toISOString() : null;
+    return fromBucket(key, label, { utilization: Math.round(window["utilization"] * 1000) / 10, resets_at }) ?? [];
+  });
+}
+
 function fromLimit(limit: unknown): QuotaRow | null {
   if (!isObject(limit) || typeof limit["kind"] !== "string") return null;
   const percent = limit["percent"];

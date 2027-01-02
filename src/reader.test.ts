@@ -20,6 +20,15 @@ test("other plugins find it under its own name", async () => {
   expect(Object.keys(await import(join(ROOT, exports["./limits"])))).toEqual(["createLimitsReader"]);
 });
 
+test("takes what came with a reply, where the limits can't be read", async () => {
+  const limits = createLimits({ file: null, fetchClaude: async () => ({ ok: false as const, error: "expired" as const }) });
+  const read = createLimitsReader(pretend({}), limits);
+  expect((await read("claude-agent", 0)).state?.error).toBe("expired");
+  await Bun.sleep(2);
+  await read.hear("main", { rateLimit: { unifiedWindows: { seven_day: { utilization: 0.28, resetsAt: 1_900_000_000 } } } });
+  expect((await read("claude-agent", 0)).state).toMatchObject({ error: null, rows: [{ percent: 28 }] });
+});
+
 test("answers like the plugin, and never hands out a credential", async () => {
   let fetched = 0;
   const rows = [{ id: "week", label: "Weekly \u00b7 all models", percent: 24, resetsAt: null, severity: "normal" as const }];

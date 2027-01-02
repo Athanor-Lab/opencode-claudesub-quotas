@@ -28,5 +28,13 @@ export default Plugin.define({
       },
       prices: async () => ({ prices: Object.fromEntries(await loadPrices()) }),
     });
+
+    const listening = new AbortController();
+    void (async () => {
+      for await (const { type, data } of context.event.subscribe({ signal: listening.signal })) {
+        if (type === "session.step.ended") void readLimits.hear(data.sessionID, data.native).catch(() => {});
+      }
+    })().catch(() => {});
+    return () => listening.abort();
   },
 });

@@ -131,6 +131,56 @@ test("a key that worked and is refused now isn't taken for an account without a 
   }
 });
 
+test("while Claude's limits can't be read, the ones in its replies take their place", async () => {
+  const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+  const rows = [
+    { id: "weekly_all:x", label: "Weekly \u00b7 all models", percent: 20, resetsAt: at(50), severity: "normal" as const },
+    { id: "fable", label: "Weekly \u00b7 Fable", percent: 7, resetsAt: at(50), isSingleModel: true, severity: "normal" as const },
+  ];
+  const reply = (week: number) => ({ rateLimit: { unifiedWindows: { five_hour: { utilization: 0.6, resetsAt: 1_900_000_000 }, seven_day: { utilization: week, resetsAt: 1_900_000_000 } } } });
+  let answer: FetchResult = { ok: true, rows, plan: "Max" };
+  const limits = createLimits({ file: null, fetchClaude: async () => answer });
+  const now = async (maxAgeMs: number | null = null) => (await limits.get(CLAUDE_ID, maxAgeMs, nobody))!;
+  const percents = (state: { rows: Array<{ label: string; percent: number | null }> }) => state.rows.map(({ label, percent }) => [label, percent]);
+
+  // What is read is better, because it has every limit.
+  await limits.hear("one", reply(0.3));
+  expect(percents(await now(0))).toEqual([["Weekly \u00b7 all models", 20], ["Weekly \u00b7 Fable", 7]]);
+
+  answer = { ok: false, error: "expired" };
+  expect((await now(0)).error).toBe("expired");
+  await Bun.sleep(2);
+  await limits.hear("one", reply(0.31));
+  const heard = await now(0);
+  expect(heard).toMatchObject({ error: null, plan: "Max", hasLimits: true });
+  expect(percents(heard)).toEqual([["5-hour limit", 60], ["Weekly \u00b7 all models", 31], ["Weekly \u00b7 Fable", 7]]);
+  // The same limit goes on with its name, also for who waits for it.
+  expect(heard.rows[1]!.id).toBe("weekly_all:x");
+
+  // Claude Code tells only what changes, so another reply in the same session means that nothing did.
+  await Bun.sleep(5);
+  await limits.hear("other", undefined);
+  expect((await now()).fetchedAtMs).toBe(heard.fetchedAtMs);
+  await limits.hear("one", undefined);
+  expect((await now()).fetchedAtMs).toBeGreaterThan(heard.fetchedAtMs!);
+
+  answer = { ok: true, rows, plan: "Max" };
+  expect(percents(await now(0))).toEqual([["Weekly \u00b7 all models", 20], ["Weekly \u00b7 Fable", 7]]);
+});
+
+test("the limits heard in a reply are enough without any login, also after a restart", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "quota-"));
+  const options = { file: join(folder, "limits.json"), fetchClaude: async (): Promise<FetchResult> => ({ ok: false, error: "no_credentials" }) };
+  try {
+    const limits = createLimits(options);
+    await limits.hear("one", { rateLimit: { unifiedWindows: { seven_day: { utilization: 0.97, resetsAt: 1_900_000_000 } } } });
+    for (const each of [limits, createLimits(options)])
+      expect(await each.get(CLAUDE_ID, 0, nobody)).toMatchObject({ error: null, rows: [{ label: "Weekly \u00b7 all models", percent: 97 }] });
+  } finally {
+    await rm(folder, { recursive: true });
+  }
+});
+
 test("Claude's limits come from Claude Code's login", async () => {
   const fetchClaude = async (): Promise<FetchResult> => ({ ok: false, error: "no_credentials" });
   const state = await createLimits({ file: null, fetchClaude }).get(CLAUDE_ID, 0, nobody);

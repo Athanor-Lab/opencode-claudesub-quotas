@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { formatResetCountdown, renderPanel } from "./format.js";
 import { planName } from "./plan.js";
-import { parseUsage } from "./usage.js";
+import { parseReply, parseUsage } from "./usage.js";
 
 const RESET = "2026-12-29T11:00:00+00:00";
 
@@ -102,4 +102,28 @@ test("formatResetCountdown shows two units, rounded down", () => {
     "--",
     "--",
   ]);
+});
+
+describe("the limits that come with a reply", () => {
+  const RESET = 1_799_146_800;
+  const RESET_TEXT = new Date(RESET * 1000).toISOString();
+
+  test("have the same names as the others", () => {
+    const window = (utilization: number) => ({ utilization, resetsAt: RESET, status: "allowed" });
+    const rows = parseReply({ status: "allowed", rateLimitType: "seven_day", resetsAt: RESET, unifiedWindows: { five_hour: window(0.985), seven_day: window(0.28), something_new: window(1) } });
+    expect(rows.map(({ label, percent, resetsAt }) => [label, percent, resetsAt])).toEqual([
+      ["5-hour limit", 98.5, RESET_TEXT],
+      ["Weekly \u00b7 all models", 28, RESET_TEXT],
+    ]);
+  });
+
+  test("an older Claude Code tells only the nearest one", () => {
+    expect(parseReply({ status: "allowed_warning", rateLimitType: "five_hour", utilization: 0.9, resetsAt: RESET })).toMatchObject([{ label: "5-hour limit", percent: 90, resetsAt: RESET_TEXT }]);
+  });
+
+  test("survives any shape", () => {
+    for (const value of [undefined, null, 1, "x", [], {}, { unifiedWindows: 1 }, { unifiedWindows: { seven_day: null } }, { unifiedWindows: { seven_day: { utilization: "1" } } }, { rateLimitType: "overage", utilization: 1 }])
+      expect(parseReply(value)).toEqual([]);
+    expect(parseReply({ unifiedWindows: { seven_day: { utilization: 0.5, resetsAt: "soon" } } })).toMatchObject([{ percent: 50, resetsAt: null }]);
+  });
 });
