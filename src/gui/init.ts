@@ -3,6 +3,7 @@
  * a column at the right of the window. `bun run build:gui` bundles it into `gui/init.js`.
  */
 import { PITSTOP_EVENT, PITSTOP_ID } from "../pause.js";
+import { isFolderGone } from "../session.js";
 import { RPC_ID, SETTINGS_EVENT } from "../types.js";
 import type { Task, Ui, WindowContext } from "./host.js";
 import { activityLines, clockKey, planCard, sessionCard, sessionDetails } from "./model.js";
@@ -45,7 +46,8 @@ module.exports = plugin.defineWindow((ctx) => {
         return response.ok ? ((response.json ?? null) as T | null) : null;
       },
       async rpc<T>(method: "limits" | "prices" | "settings", input: object, directory: string | undefined) {
-        const response = await server.RpcAsync(RPC_ID, method, input, directory ? { directory } : {});
+        let response = await server.RpcAsync(RPC_ID, method, input, directory ? { directory } : {});
+        if (!response.ok && isFolderGone(response.json)) response = await server.RpcAsync(RPC_ID, method, input, {});
         return response.ok ? ((response.json as { output?: T } | undefined)?.output ?? null) : null;
       },
     },

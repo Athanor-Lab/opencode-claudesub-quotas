@@ -35,6 +35,11 @@ export function quotaTarget(directory: string, providerID: string, id = provider
 
 export type QuotaTarget = ReturnType<typeof quotaTarget>;
 
+/** What OpenCode answers about a folder that was deleted. Its sessions are still there. */
+export function isFolderGone(answer: unknown): boolean {
+  return (answer as { _tag?: unknown } | null | undefined)?._tag === "LocationNotFoundError";
+}
+
 export interface SessionUsage {
   model: ModelRef | undefined;
   modelName: string;

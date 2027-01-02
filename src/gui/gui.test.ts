@@ -128,6 +128,8 @@ async function start(
     narrow?: boolean;
     limits?: QuotaState | null;
     limitsFor?: (directory: string) => Promise<QuotaState>;
+    /** The session's folder isn't there any more. */
+    isFolderDeleted?: boolean;
     serverPart?: boolean;
     /** The sessions used no tokens yet. */
     isNew?: boolean;
@@ -213,6 +215,7 @@ async function start(
         expect(rpc).toBe("opencode-gauges");
         if (method === "limits") asked.push(input);
         if (options.serverPart === false) return { ok: false, status: 404 };
+        if (options.isFolderDeleted && location.directory) return { ok: false, status: 404, json: { _tag: "LocationNotFoundError" } };
         if (method === "limits" && options.limitsFor) {
           const state = await options.limitsFor(location.directory);
           return { ok: true, status: 200, json: { output: { state } } };
@@ -731,6 +734,11 @@ describe("fetching the limits", () => {
         { id: "claude-agent", maxAgeMs: null },
       ]);
     }
+  });
+
+  test("a session whose folder was deleted has the limits all the same", async () => {
+    const app = await start({ isFolderDeleted: true });
+    expect(card(app.draw(), "Claude plan")).toContain("77%");
   });
 
   test("keeps the cached card visible while reopening a known session", async () => {
