@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { buildGui, OUTPUT } from "../../scripts/build-gui.js";
+import type { LimitsInput } from "../rpc.js";
 import type { QuotaState } from "../types.js";
 
 const ROOT = join(import.meta.dir, "..", "..");
@@ -126,6 +127,7 @@ async function start(
     sessionId?: string | null;
     narrow?: boolean;
     limits?: QuotaState | null;
+    limitsFor?: (directory: string) => Promise<QuotaState>;
     serverPart?: boolean;
     /** The sessions used no tokens yet. */
     isNew?: boolean;
@@ -146,7 +148,7 @@ async function start(
     other: session("other", { model: { providerID: "openai", id: "gpt-5" } }),
   };
   const prompts: Record<string, string> = { root: "msg_1", other: "msg_9" };
-  const asked: Array<{ id: string; maxAgeMs: number | null }> = [];
+  const asked: LimitsInput[] = [];
   const opened: unknown[] = [];
   const pages: string[] = [];
   const paths: string[] = [];
@@ -202,7 +204,7 @@ async function start(
     App: { Route: () => route, RouteChanged: routes },
     Server: {
       RequestAsync: async (_: string, path: string) => ({ ok: true, status: 200, json: get(path) }),
-      RpcAsync: async (rpc: string, method: string, input: any) => {
+      RpcAsync: async (rpc: string, method: string, input: any, location: { directory: string }) => {
         if (rpc === "opencode-pitstop") {
           expect([method, input]).toEqual(["status", {}]);
           // Not everyone has it.
@@ -211,6 +213,10 @@ async function start(
         expect(rpc).toBe("opencode-gauges");
         if (method === "limits") asked.push(input);
         if (options.serverPart === false) return { ok: false, status: 404 };
+        if (method === "limits" && options.limitsFor) {
+          const state = await options.limitsFor(location.directory);
+          return { ok: true, status: 200, json: { output: { state } } };
+        }
         if (method === "settings") Object.assign(settings, input);
         const output =
           method === "settings"
@@ -234,7 +240,7 @@ async function start(
     },
     Models: {
       Get: (_: string, id: string) => ({ modelName: id === "claude-opus-5-6" ? "Claude Opus 5.6" : id }),
-      List: () => [],
+      List: () => [{ providerId: "team-proxy", integration: "shared-login" }],
       Changed: signal(),
     },
     Store: {
@@ -302,10 +308,10 @@ async function start(
       events.fire({ type, data });
       await settle();
     },
-    async open(sessionId: string) {
+    open(sessionId: string) {
       route = { kind: "session", sessionId, server: "local" };
       routes.fire(route);
-      await settle();
+      return settle();
     },
     /** Runs what was scheduled, once. */
     async tick() {
@@ -704,6 +710,61 @@ describe("activity", () => {
 });
 
 describe("fetching the limits", () => {
+  test("a reply in another folder updates the idle card only for a shared account", async () => {
+    for (const shared of [true, false]) {
+      let visible = 77;
+      const app = await start({
+        limitsFor: async (directory) => {
+          if (directory === "/other" && shared) visible = 93;
+          const percent = directory === DIRECTORY ? visible : 93;
+          return { ...LIMITS, rows: [{ ...LIMITS.rows[0]!, percent }] };
+        },
+      });
+      app.sessions.other.model = OPUS;
+      app.sessions.other.location = { directory: "/other" };
+      expect(card(app.draw(), "Claude plan")).toContain("77%");
+      app.asked.length = 0;
+      await app.emit(...ended("other"));
+      expect(card(app.draw(), "Claude plan")).toContain(shared ? "93%" : "77%");
+      expect(app.asked).toEqual([
+        { id: "claude-agent", maxAgeMs: 15_000 },
+        { id: "claude-agent", maxAgeMs: null },
+      ]);
+    }
+  });
+
+  test("keeps the cached card visible while reopening a known session", async () => {
+    const app = await start();
+    await app.open("other");
+    const loading = app.open("root");
+    expect(card(app.draw(), "Claude plan")).toContain("77%");
+    await loading;
+    expect(card(app.draw(), "Claude plan")).toContain("77%");
+  });
+
+  test("a late reply cannot replace another folder's quota for the same provider", async () => {
+    const first = Promise.withResolvers<QuotaState>();
+    const quota = (percent: number) => ({ ...LIMITS, name: "Proxy", rows: [{ ...LIMITS.rows[0]!, percent }] });
+    const app = await start({
+      sessionId: null,
+      limitsFor: async (directory) => directory === DIRECTORY ? first.promise : quota(73),
+    });
+    const model = { providerID: "team-proxy", id: "claude-opus-5-6" };
+    app.sessions.root.model = model;
+    app.sessions.other.model = model;
+    app.sessions.other.location = { directory: "/other" };
+    await app.open("root");
+    await app.open("other");
+    expect(card(app.draw(), "Proxy")).toContain("73%");
+    first.resolve(quota(42));
+    await settle();
+    expect(card(app.draw(), "Proxy")).toContain("73%");
+    expect(app.asked).toEqual([
+      { id: "shared-login", maxAgeMs: 300_000 },
+      { id: "shared-login", maxAgeMs: 300_000 },
+    ]);
+  });
+
   test("once when a session is opened, then once per prompt when its reply ends", async () => {
     const app = await start();
     expect(app.asked).toEqual([{ id: "claude-agent", maxAgeMs: 300_000 }]);

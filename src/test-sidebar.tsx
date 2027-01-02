@@ -7,6 +7,7 @@ import { afterEach, expect, mock } from "bun:test";
 import { EventEmitter } from "node:events";
 import { createSignal } from "solid-js";
 import { createStore, produce } from "solid-js/store";
+import type { LimitsInput } from "./rpc.js";
 import type { QuotaState, Settings } from "./types.js";
 
 /** The room OpenCode leaves in its sidebar. The part that scrolls keeps a column for the scrollbar. */
@@ -75,7 +76,7 @@ export function createContext(options: Record<string, unknown> = {}) {
   /** Answers of the server part, and what was asked. */
   const server = {
     limits: (_id: string): QuotaState | null => null,
-    asked: [] as Array<{ id: string; maxAgeMs: number | null }>,
+    asked: [] as LimitsInput[],
     settings: { fullTokens: false } as Settings,
     isBroken: false,
     pitstop: null as object | null,
@@ -127,7 +128,7 @@ export function createContext(options: Record<string, unknown> = {}) {
       location: {
         // OpenCode has the models of the folders it loaded, and nothing for the others.
         model: { list: (ref?: { directory: string }) => (ref?.directory === "/project" ? store.models : undefined) },
-        provider: { list: () => [] },
+        provider: { list: (_location: { directory: string }): { id: string; integrationID: string }[] => [] },
       },
     },
     ui: {
@@ -161,7 +162,7 @@ export function createContext(options: Record<string, unknown> = {}) {
           if (id !== "opencode-pitstop" || !server.pitstop) throw new Error("rpc.not_found");
           return server.pitstop;
         },
-        limits: async (input: { id: string; maxAgeMs: number | null }) => {
+        limits: async (input: LimitsInput, _options?: { location: { directory: string } }) => {
           server.asked.push(input);
           return { state: server.limits(input.id) };
         },

@@ -7,6 +7,7 @@ What changed for the people who use the plugin. The rules for the numbers are in
 ### Fixed
 
 - In the terminal, the Session card has the cost and the model's full name also when OpenCode was opened in another folder than the session's. Since 0.5.0 they were missing there.
+- When two folders use the same provider ID for different servers, the limits follow the session's folder in both the terminal and desktop app.
 
 ## 0.6.1 (2027-01-01)
 

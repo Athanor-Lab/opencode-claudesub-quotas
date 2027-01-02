@@ -24,6 +24,17 @@ export interface ModelRef {
   providerID: string;
 }
 
+/** Providers can share a sign-in, and two folders can give the same provider ID to different servers. */
+export function quotaTarget(directory: string, providerID: string, id = providerID) {
+  return {
+    key: JSON.stringify([directory, providerID, id]),
+    directory,
+    ids: { id },
+  };
+}
+
+export type QuotaTarget = ReturnType<typeof quotaTarget>;
+
 export interface SessionUsage {
   model: ModelRef | undefined;
   modelName: string;
