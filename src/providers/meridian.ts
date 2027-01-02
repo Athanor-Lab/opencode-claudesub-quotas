@@ -52,15 +52,18 @@ function windowOf(type: string) {
   return { kind: "weekly_scoped", group: "weekly", scope: { model } };
 }
 
-function isCurrent(row: QuotaRow, now: number): boolean {
+function isCurrent(row: QuotaRow, now: number, fetchedAtMs: number | null = now): boolean {
   if (row.resetsAt) return Date.parse(row.resetsAt) > now;
-  // Without a reset, an observation can't be current beyond the length of its window.
-  return row.observedAtMs === undefined || !row.windowMs || now - row.observedAtMs < row.windowMs;
+  if (!row.windowMs) return true;
+  if (fetchedAtMs === null) return false;
+  // Without a reset, a reading can be at most one window old and no newer than its fetch.
+  const observedAtMs = Math.min(row.observedAtMs ?? fetchedAtMs, fetchedAtMs);
+  return now - observedAtMs < row.windowMs;
 }
 
 /** A window can expire in the server cache or on an idle desktop. */
 export function meridianState(state: QuotaState, now: number): QuotaState | null {
-  const rows = state.rows.filter((row) => isCurrent(row, now));
+  const rows = state.rows.filter((row) => isCurrent(row, now, state.fetchedAtMs));
   if (!rows.length && state.fetchedAtMs !== null && !state.error) return null;
   return rows.length === state.rows.length ? state : { ...state, rows };
 }

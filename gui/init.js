@@ -838,13 +838,18 @@ var WEEK_MS = 7 * 24 * HOUR_MS;
 
 // src/providers/meridian.ts
 var APP_WINDOWS = new Set(["seven_day_oauth_apps", "seven_day_cowork", "seven_day_omelette"]);
-function isCurrent(row, now) {
+function isCurrent(row, now, fetchedAtMs = now) {
   if (row.resetsAt)
     return Date.parse(row.resetsAt) > now;
-  return row.observedAtMs === undefined || !row.windowMs || now - row.observedAtMs < row.windowMs;
+  if (!row.windowMs)
+    return true;
+  if (fetchedAtMs === null)
+    return false;
+  const observedAtMs = Math.min(row.observedAtMs ?? fetchedAtMs, fetchedAtMs);
+  return now - observedAtMs < row.windowMs;
 }
 function meridianState(state, now) {
-  const rows = state.rows.filter((row) => isCurrent(row, now));
+  const rows = state.rows.filter((row) => isCurrent(row, now, state.fetchedAtMs));
   if (!rows.length && state.fetchedAtMs !== null && !state.error)
     return null;
   return rows.length === state.rows.length ? state : { ...state, rows };

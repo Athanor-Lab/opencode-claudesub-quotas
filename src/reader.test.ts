@@ -145,6 +145,34 @@ test("a cached Meridian window disappears when its reset passes", async () => {
   }
 });
 
+test.each([undefined, "invalid", 1e30])("Meridian windows expire from the last fetch when observedAt is %p", async (observedAt) => {
+  const read = createLimitsReader({
+    ...pretend({}),
+    options: { meridian: ["work"] },
+    provider: { get: async () => ({ data: { settings: { baseURL: "https://proxy.example.com", apiKey: "x" } } }) },
+  }, createLimits({ file: null }));
+  const now = Date.now;
+  const start = now();
+  const hour = 3_600_000;
+  globalThis.fetch = (async () => Response.json({ buckets: [
+    { type: "five_hour", utilization: 0.93, resetsAt: null, observedAt },
+    { type: "seven_day", utilization: 0.42, resetsAt: 1e30, observedAt },
+  ] })) as unknown as typeof fetch;
+  try {
+    Date.now = () => start;
+    await read("work", 0);
+    Date.now = () => start + 5 * hour - 1;
+    expect((await read("work", null)).state?.rows).toMatchObject([{ percent: 93 }, { percent: 42 }]);
+    Date.now = () => start + 5 * hour;
+    expect((await read("work", null)).state?.rows).toMatchObject([{ percent: 42 }]);
+    globalThis.fetch = (async () => new Response(null, { status: 401 })) as unknown as typeof fetch;
+    Date.now = () => start + 7 * 24 * hour;
+    expect((await read("work", 0)).state).toMatchObject({ error: "expired", rows: [] });
+  } finally {
+    Date.now = now;
+  }
+});
+
 test("the card shows the age of Meridian's observations while the cache uses the time of the request", async () => {
   const read = createLimitsReader({
     ...pretend({}),
