@@ -87,7 +87,10 @@ export function createLimits({ file = CACHE_FILE, fetchClaude = fetchUsage }: Op
   }
 
   async function settle(entry: Entry, run: () => Promise<FetchResult>): Promise<QuotaState> {
-    const result = await run();
+    const answer = await run();
+    // With rows from before, the account does have limits: what is wrong is the key.
+    const isOver = answer.ok && answer.isRefused && entry.state.rows.length > 0;
+    const result: FetchResult = isOver ? { ok: false, error: "expired" } : answer;
     if (result.ok) {
       entry.state = { ...entry.state, rows: result.rows, plan: result.plan, fetchedAtMs: Date.now(), error: null };
     } else {

@@ -9,6 +9,7 @@ What changed for the people who use the plugin. The rules for the numbers are in
 - opencode-pitstop stops for ChatGPT's limits of a single model, such as the ones of GPT-5.3-Codex-Spark, only the agents that use that model. The cards are the same as before.
 - It no longer stops anyone for a limit that has nothing to do with messages: NanoGPT's images, Copilot's completions and the tools of the GLM Coding Plan. The cards still show them. It needs the next version of opencode-pitstop.
 - opencode-pitstop can tell you when a plan's limits can't be read, also if they never were. It needs its next version too.
+- When MiniMax, Mistral, OpenCode Go or another service refuses a key that worked before, the card says so and keeps the last numbers. Before, it went away.
 - In the terminal, the Session card has the cost and the model's full name also when OpenCode was opened in another folder than the session's. Since 0.5.0 they were missing there.
 
 ## 0.6.1 (2027-01-01)

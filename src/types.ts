@@ -66,4 +66,11 @@ export interface QuotaState {
 }
 
 export type FetchResult =
-  { ok: true; rows: QuotaRow[]; plan: string | null } | { ok: false; error: QuotaError; retryAfterMs?: number };
+  | {
+      ok: true;
+      rows: QuotaRow[];
+      plan: string | null;
+      /** There are no rows because the key was refused. Some services do that to who has no plan. */
+      isRefused?: boolean;
+    }
+  | { ok: false; error: QuotaError; retryAfterMs?: number };

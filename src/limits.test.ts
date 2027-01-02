@@ -103,6 +103,34 @@ test("says which providers can have limits, also when none was ever read", async
     expect(await limits.get(id, 0, key("a"))).toMatchObject({ rows: [], fetchedAtMs: null, error: "expired", hasLimits: false });
 });
 
+test("a key that worked and is refused now isn't taken for an account without a plan", async () => {
+  const soon = new Date(Date.now() + 3_600_000).toISOString();
+  const answers: Record<string, object> = {
+    "opencode-go": { usage: { rolling: { percent: 20, resetsAt: soon } } },
+    mistral: { vibe_budget: { usage_percentage: 20, reset_at: soon } },
+    minimax: { base_resp: { status_code: 0 }, model_remains: [{ model_name: "general", current_interval_remaining_percent: 80, end_time: soon }] },
+  };
+  for (const [id, answer] of Object.entries(answers)) {
+    const limits = createLimits({ file: null });
+    const say = (body: object, status = 200) => void (globalThis.fetch = (async () => Response.json(body, { status })) as unknown as typeof fetch);
+    const now = async () => {
+      const state = await limits.get(id, 0, key("a"));
+      return state && [state.error, state.rows.map((row) => row.percent)];
+    };
+    const refuse = () => (id === "minimax" ? say({ base_resp: { status_code: 1004 } }) : say({}, 401));
+    // Never read, it can just as well be an account that pays by use.
+    refuse();
+    expect([id, await now()]).toEqual([id, null]);
+    say(answer);
+    expect([id, await now()]).toEqual([id, [null, [20]]]);
+    refuse();
+    expect([id, await now()]).toEqual([id, ["expired", [20]]]);
+    // The plan is over, or the key lost a permission: the key itself is good.
+    say({}, 403);
+    if (id !== "minimax") expect([id, await now()]).toEqual([id, null]);
+  }
+});
+
 test("Claude's limits come from Claude Code's login", async () => {
   const fetchClaude = async (): Promise<FetchResult> => ({ ok: false, error: "no_credentials" });
   const state = await createLimits({ file: null, fetchClaude }).get(CLAUDE_ID, 0, nobody);
