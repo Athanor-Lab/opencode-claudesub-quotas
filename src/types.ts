@@ -25,6 +25,8 @@ export interface QuotaRow {
   /** Shown in place of the percentage. */
   amount?: Amount;
   resetsAt: string | null;
+  /** When the provider measured this window, if it served a cached reading. */
+  observedAtMs?: number;
   /** How long the limit's window is, when the service has a fixed one. */
   windowMs?: number;
   /** Counts one model only. opencode-pitstop stops only that model for it. */
