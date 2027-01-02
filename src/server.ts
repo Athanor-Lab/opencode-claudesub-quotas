@@ -16,8 +16,8 @@ export default Plugin.define({
 
     const { events } = await context.rpc.register(Quotas, {
       limits: async (input) => {
-        const { id, maxAgeMs } = input as LimitsInput;
-        return { ...(await readLimits(id, maxAgeMs)) };
+        const { id, maxAgeMs, providerID } = input as LimitsInput;
+        return { ...(await readLimits(id, maxAgeMs, providerID)) };
       },
       settings: async (input) => {
         const { fullTokens } = input as SettingsInput;

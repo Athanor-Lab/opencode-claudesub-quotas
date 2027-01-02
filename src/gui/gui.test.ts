@@ -713,6 +713,54 @@ describe("activity", () => {
 });
 
 describe("fetching the limits", () => {
+  test("idle Meridian cards and details drop expired readings, including after regaining focus", async () => {
+    const now = Date.now;
+    const hour = 3_600_000;
+    const limits: QuotaState = {
+      ...LIMITS,
+      name: "Meridian",
+      plan: null,
+      rows: [
+        { ...LIMITS.rows[0]!, resetsAt: new Date(NOW + 60_000).toISOString() },
+        {
+          ...LIMITS.rows[0]!,
+          id: "session",
+          label: "5-hour limit",
+          percent: 42,
+          windowMs: 5 * hour,
+          resetsAt: null,
+          observedAtMs: NOW - 3 * hour,
+        },
+      ],
+    };
+    try {
+      Date.now = () => NOW;
+      const app = await start({ limits });
+      app.showDetails();
+      await app.tick();
+      const shown = () => card(app.draw(), "Meridian");
+      const details = () => texts(app.drawDialog());
+      expect(shown()).toContain("77%");
+      expect(details()).toContain("77%");
+      const before = app.fired();
+      Date.now = () => NOW + 60_000;
+      await app.tick();
+      expect(app.fired()).toBeGreaterThan(before);
+      expect(shown()).not.toContain("77%");
+      expect(details()).not.toContain("77%");
+      expect(shown()).toContain("42%");
+      expect(details()).toContain("42%");
+      app.focus(false);
+      Date.now = () => NOW + 2 * hour;
+      app.focus(true);
+      expect(shown()).toEqual([]);
+      expect(details()).not.toContain("42%");
+      expect(app.asked).toHaveLength(1);
+    } finally {
+      Date.now = now;
+    }
+  });
+
   test("a reply in another folder updates the idle card only for a shared account", async () => {
     for (const shared of [true, false]) {
       let visible = 77;
@@ -768,8 +816,8 @@ describe("fetching the limits", () => {
     await settle();
     expect(card(app.draw(), "Proxy")).toContain("73%");
     expect(app.asked).toEqual([
-      { id: "shared-login", maxAgeMs: 300_000 },
-      { id: "shared-login", maxAgeMs: 300_000 },
+      { id: "shared-login", providerID: "team-proxy", maxAgeMs: 300_000 },
+      { id: "shared-login", providerID: "team-proxy", maxAgeMs: 300_000 },
     ]);
   });
 

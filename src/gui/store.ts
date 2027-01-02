@@ -5,6 +5,7 @@ import type { LimitsOutput, PricesOutput, SettingsInput } from "../rpc.js";
 import { MAX_REPLIES } from "../graphics.js";
 import { isHeld, pauseRows, PITSTOP_EVENT, readPauses, type Pause } from "../pause.js";
 import { PAGE_SIZE as PAGE, readEarlierUsage, splitByModel, type ModelUsage } from "../models.js";
+import { meridianState } from "../providers/meridian.js";
 import { roundTokens, type Round } from "../round.js";
 import { isSameModel, modelKey, quotaTarget, type Prices, type QuotaTarget, type Tokens } from "../session.js";
 import { DEFAULT_SETTINGS, SETTINGS_EVENT, type QuotaState, type Settings } from "../types.js";
@@ -546,7 +547,8 @@ export function createStore(host: StoreHost) {
     limits: () => {
       // The session can already be cached while open() waits for its latest details.
       const provider = routed ? providerOf(routed) : undefined;
-      return provider ? (limits.get(provider.key) ?? null) : null;
+      const state = provider ? (limits.get(provider.key) ?? null) : null;
+      return state?.name === "Meridian" ? meridianState(state, host.now()) : state;
     },
   };
 }
