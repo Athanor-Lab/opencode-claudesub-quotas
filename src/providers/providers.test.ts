@@ -38,6 +38,30 @@ async function show(id: string, answers: Record<string, unknown>, credential = K
   return [...(result.plan ? [`plan ${result.plan}`] : []), ...rows];
 }
 
+/** What each limit counts. */
+async function counts(id: string, answers: Record<string, unknown>, credential = KEY) {
+  pretend(answers);
+  const result = await fetchLimits(connectorOf(id)!, id, credential);
+  if (!result.ok) throw new Error(result.error);
+  return Object.fromEntries(result.rows.map(({ label, isSingleModel }) => [label, isSingleModel ? "one model" : "messages"]));
+}
+
+describe("what a limit counts", () => {
+  test("ChatGPT's additional limits count one model each", async () => {
+    const window = (percent: number, seconds: number) => ({ used_percent: percent, limit_window_seconds: seconds, reset_at: SOON_MS / 1000 });
+    const body = {
+      rate_limit: { primary_window: window(10, 18_000), secondary_window: window(10, 604_800) },
+      additional_rate_limits: [{ limit_name: "GPT-5.3-Codex-Spark", rate_limit: { primary_window: window(99, 18_000), secondary_window: window(50, 604_800) } }],
+    };
+    expect(await counts("openai", { "wham/usage": body }, OAUTH)).toEqual({
+      "5-hour limit": "messages",
+      "Weekly limit": "messages",
+      "5-hour \u00b7 GPT-5.3-Codex-Spark": "one model",
+      "Weekly \u00b7 GPT-5.3-Codex-Spark": "one model",
+    });
+  });
+});
+
 describe("plans", () => {
   test("ChatGPT names its windows by their length", async () => {
     const window = (percent: number, seconds: number) => ({ used_percent: percent, limit_window_seconds: seconds, reset_at: SOON_MS / 1000 });

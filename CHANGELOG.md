@@ -6,6 +6,7 @@ What changed for the people who use the plugin. The rules for the numbers are in
 
 ### Fixed
 
+- opencode-pitstop stops for ChatGPT's limits of a single model, such as the ones of GPT-5.3-Codex-Spark, only the agents that use that model. The cards are the same as before.
 - In the terminal, the Session card has the cost and the model's full name also when OpenCode was opened in another folder than the session's. Since 0.5.0 they were missing there.
 
 ## 0.6.1 (2027-01-01)

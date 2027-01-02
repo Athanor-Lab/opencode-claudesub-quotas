@@ -31,10 +31,10 @@ export function severityOf(percent: number): Severity {
   return percent >= 75 ? "warning" : "normal";
 }
 
-/** A limit with its bar. Nothing when the service didn't say how much is used. */
-export function limit(label: string, percent: number | null, resetsAt: unknown = null): QuotaRow[] {
+/** A limit with its bar. Nothing when the service didn't say how much is used. `counts` is for one that doesn't count every message. */
+export function limit(label: string, percent: number | null, resetsAt: unknown = null, counts: Pick<QuotaRow, "isSingleModel"> = {}): QuotaRow[] {
   if (percent === null) return [];
-  return [{ id: label, label, percent: clampPercent(percent), resetsAt: time(resetsAt), severity: severityOf(percent) }];
+  return [{ id: label, label, percent: clampPercent(percent), resetsAt: time(resetsAt), ...counts, severity: severityOf(percent) }];
 }
 
 /** An amount without a bar. */

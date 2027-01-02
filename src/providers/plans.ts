@@ -23,7 +23,8 @@ export const PLANS: Connector[] = [
             ["primary_window", "secondary_window"].flatMap((key) => {
               const window = object(object(value)[key]);
               const label = windowLabel(number(window["limit_window_seconds"]) ?? 0);
-              return limit(name ? `${label.replace(" limit", "")} \u00b7 ${name}` : label, number(window["used_percent"]), window["reset_at"]);
+              const [percent, reset] = [number(window["used_percent"]), window["reset_at"]];
+              return name ? limit(`${label.replace(" limit", "")} \u00b7 ${name}`, percent, reset, { isSingleModel: true }) : limit(label, percent, reset);
             });
           const spend = object(object(body["spend_control"])["individual_limit"]);
           const plan = text(body["plan_type"]);
