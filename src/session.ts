@@ -24,6 +24,22 @@ export interface ModelRef {
   providerID: string;
 }
 
+/** Providers can share a sign-in, and two folders can give the same provider ID to different servers. */
+export function quotaTarget(directory: string, providerID: string, id = providerID) {
+  return {
+    key: JSON.stringify([directory, providerID, id]),
+    directory,
+    ids: { id },
+  };
+}
+
+export type QuotaTarget = ReturnType<typeof quotaTarget>;
+
+/** What OpenCode answers about a folder that was deleted. Its sessions are still there. */
+export function isFolderGone(answer: unknown): boolean {
+  return (answer as { _tag?: unknown } | null | undefined)?._tag === "LocationNotFoundError";
+}
+
 export interface SessionUsage {
   model: ModelRef | undefined;
   modelName: string;

@@ -157,6 +157,75 @@ var CLAUDE_ID = "claude-agent";
 var SETTINGS_EVENT = `rpc.${RPC_ID}.settings`;
 var DEFAULT_SETTINGS = { fullTokens: false };
 
+// src/session.ts
+function quotaTarget(directory, providerID, id = providerID) {
+  return {
+    key: JSON.stringify([directory, providerID, id]),
+    directory,
+    ids: { id }
+  };
+}
+function isFolderGone(answer) {
+  return answer?._tag === "LocationNotFoundError";
+}
+function sumTokens(sessions) {
+  const totals = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
+  for (const { tokens } of sessions) {
+    totals.input += tokens.input;
+    totals.output += tokens.output + tokens.reasoning;
+    totals.cacheWrite += tokens.cache.write;
+    totals.cacheRead += tokens.cache.read;
+  }
+  return totals;
+}
+function newTokens(totals) {
+  return totals.input + totals.output + totals.cacheWrite;
+}
+function countOtherModels(own, subagents) {
+  const others = subagents.flatMap(({ model, tokens }) => {
+    const used = sumTokens([{ tokens }]);
+    return model && !isSameModel(model, own) && newTokens(used) + used.cacheRead > 0 ? [modelKey(model)] : [];
+  });
+  return new Set(others).size;
+}
+var modelKey = ({ providerID, id }) => `${providerID}/${id}`;
+var isSameModel = (one, other) => other !== undefined && modelKey(one) === modelKey(other);
+function costOf(sessions, prices) {
+  let dollars = 0;
+  let known = 0;
+  let unknown = 0;
+  let estimated = false;
+  for (const session of sessions) {
+    if (session.cost > 0) {
+      dollars += session.cost;
+      known++;
+      continue;
+    }
+    const used = sumTokens([session]);
+    if (used.input + used.output + used.cacheWrite + used.cacheRead === 0)
+      continue;
+    const price = prices.get(session.model?.id ?? "") ?? prices.get(priceKey(session.modelName));
+    if (!price) {
+      unknown++;
+      continue;
+    }
+    known++;
+    estimated = true;
+    dollars += used.input * price.input + used.output * price.output + used.cacheWrite * cacheWritePrice(session.model, price) + used.cacheRead * price.cacheRead;
+  }
+  return known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
+}
+function cacheWritePrice(model, price) {
+  return model?.providerID === CLAUDE_ID ? 2 * price.input : price.cacheWrite;
+}
+function costText({ dollars, estimated, isPartial }) {
+  return `${isPartial ? "≥ " : estimated ? "≈ " : ""}${formatDollars(dollars)}`;
+}
+function priceKey(modelName) {
+  const name = modelName.toLowerCase().replace(/^claude\s+/, "");
+  return `claude-${name.replace(/[\s.]+/g, "-")}`;
+}
+
 // src/activity.ts
 var CHARS_PER_TOKEN = 4;
 var SAMPLE_MS = 500;
@@ -348,65 +417,6 @@ function paceCell(resetsAt, windowMs, nowMs, width) {
 function effortDots(effort) {
   const level = EFFORTS.indexOf(effort) + 1;
   return level === 0 ? null : "●".repeat(level) + "○".repeat(EFFORTS.length - level);
-}
-
-// src/session.ts
-function sumTokens(sessions) {
-  const totals = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
-  for (const { tokens } of sessions) {
-    totals.input += tokens.input;
-    totals.output += tokens.output + tokens.reasoning;
-    totals.cacheWrite += tokens.cache.write;
-    totals.cacheRead += tokens.cache.read;
-  }
-  return totals;
-}
-function newTokens(totals) {
-  return totals.input + totals.output + totals.cacheWrite;
-}
-function countOtherModels(own, subagents) {
-  const others = subagents.flatMap(({ model, tokens }) => {
-    const used = sumTokens([{ tokens }]);
-    return model && !isSameModel(model, own) && newTokens(used) + used.cacheRead > 0 ? [modelKey(model)] : [];
-  });
-  return new Set(others).size;
-}
-var modelKey = ({ providerID, id }) => `${providerID}/${id}`;
-var isSameModel = (one, other) => other !== undefined && modelKey(one) === modelKey(other);
-function costOf(sessions, prices) {
-  let dollars = 0;
-  let known = 0;
-  let unknown = 0;
-  let estimated = false;
-  for (const session of sessions) {
-    if (session.cost > 0) {
-      dollars += session.cost;
-      known++;
-      continue;
-    }
-    const used = sumTokens([session]);
-    if (used.input + used.output + used.cacheWrite + used.cacheRead === 0)
-      continue;
-    const price = prices.get(session.model?.id ?? "") ?? prices.get(priceKey(session.modelName));
-    if (!price) {
-      unknown++;
-      continue;
-    }
-    known++;
-    estimated = true;
-    dollars += used.input * price.input + used.output * price.output + used.cacheWrite * cacheWritePrice(session.model, price) + used.cacheRead * price.cacheRead;
-  }
-  return known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
-}
-function cacheWritePrice(model, price) {
-  return model?.providerID === CLAUDE_ID ? 2 * price.input : price.cacheWrite;
-}
-function costText({ dollars, estimated, isPartial }) {
-  return `${isPartial ? "≥ " : estimated ? "≈ " : ""}${formatDollars(dollars)}`;
-}
-function priceKey(modelName) {
-  const name = modelName.toLowerCase().replace(/^claude\s+/, "");
-  return `claude-${name.replace(/[\s.]+/g, "-")}`;
 }
 
 // src/details.ts
@@ -843,7 +853,10 @@ function createStore(host) {
   const modelOf = (id) => sessions.get(id)?.model ?? answered.get(id);
   function providerOf(id) {
     const providerID = modelOf(id)?.providerID;
-    return providerID === undefined ? undefined : host.integrationOf(providerID);
+    const directory = directoryOf(id);
+    if (!providerID || !directory)
+      return;
+    return quotaTarget(directory, providerID, host.integrationOf(providerID));
   }
   function inFamily(id) {
     const seen = new Set;
@@ -961,26 +974,38 @@ function createStore(host) {
     work.set(id, known);
     return known;
   }
-  async function refreshLimits(id, maxAgeMs, directory) {
-    const output = await host.api.rpc("limits", { id, maxAgeMs }, directory);
+  async function refreshLimits(target, maxAgeMs) {
+    const { ids, directory, key } = target;
+    const shown = shownProvider;
+    const output = await host.api.rpc("limits", { ...ids, maxAgeMs }, directory);
+    if (!shown || shown !== shownProvider)
+      return;
+    if (shown.key !== key) {
+      if (shown.ids.id === ids.id && output?.state !== undefined)
+        await lookAtLimits();
+      return;
+    }
     if (output && output.state !== undefined) {
       failures = 0;
-      limits.set(id, output.state);
+      limits.set(key, output.state);
     } else {
       if (++failures < PATIENCE)
-        return host.later(RETRY_S, () => void refreshLimits(id, maxAgeMs, directory));
-      limits.set(id, { ...limits.get(id) ?? EMPTY, error: "no_server" });
+        return host.later(RETRY_S, () => {
+          if (shown === shownProvider)
+            refreshLimits(target, maxAgeMs);
+        });
+      limits.set(key, { ...limits.get(key) ?? EMPTY, error: "no_server" });
     }
     host.changed();
   }
   async function lookAtLimits() {
-    const id = routed && providerOf(routed);
-    if (!id)
+    const target = shownProvider;
+    if (!target)
       return;
-    const output = await host.api.rpc("limits", { id, maxAgeMs: null }, directoryOf(routed));
-    if (!output || output.state === undefined || isDeepEqual(output.state, limits.get(id)))
+    const output = await host.api.rpc("limits", { ...target.ids, maxAgeMs: null }, target.directory);
+    if (target !== shownProvider || output?.state === undefined || isDeepEqual(output.state, limits.get(target.key)))
       return;
-    limits.set(id, output.state);
+    limits.set(target.key, output.state);
     host.changed();
   }
   async function loadContext() {
@@ -1012,11 +1037,12 @@ function createStore(host) {
   }
   function followProvider() {
     const next = routed ? providerOf(routed) : undefined;
-    if (next === shownProvider)
+    if (next?.key === shownProvider?.key)
       return;
     shownProvider = next;
+    failures = 0;
     if (next)
-      refreshLimits(next, STARTUP_MAX_AGE_MS, directoryOf(routed));
+      refreshLimits(next, STARTUP_MAX_AGE_MS);
   }
   async function open(id, serverKey) {
     if (serverKey !== server) {
@@ -1081,7 +1107,7 @@ function createStore(host) {
       await loadPrompt(id);
       const provider = providerOf(id);
       if (endsReply(event) && provider)
-        refreshLimits(provider, REPLY_MIN_AGE_MS, directoryOf(id));
+        refreshLimits(provider, REPLY_MIN_AGE_MS);
       if (id === routed)
         await loadReplies(id);
     }
@@ -1246,7 +1272,7 @@ function createStore(host) {
     context: () => context && context.id === routed ? context.usage : undefined,
     limits: () => {
       const provider = routed ? providerOf(routed) : undefined;
-      return provider ? limits.get(provider) ?? null : null;
+      return provider ? limits.get(provider.key) ?? null : null;
     }
   };
 }
@@ -1575,7 +1601,9 @@ module.exports = plugin.defineWindow((ctx) => {
         return response.ok ? response.json ?? null : null;
       },
       async rpc(method, input, directory) {
-        const response = await server.RpcAsync(RPC_ID, method, input, directory ? { directory } : {});
+        let response = await server.RpcAsync(RPC_ID, method, input, directory ? { directory } : {});
+        if (!response.ok && isFolderGone(response.json))
+          response = await server.RpcAsync(RPC_ID, method, input, {});
         return response.ok ? response.json?.output ?? null : null;
       }
     },

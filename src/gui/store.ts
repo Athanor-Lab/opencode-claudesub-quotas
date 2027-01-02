@@ -6,7 +6,7 @@ import { MAX_REPLIES } from "../graphics.js";
 import { isHeld, pauseRows, PITSTOP_EVENT, readPauses, type Pause } from "../pause.js";
 import { PAGE_SIZE as PAGE, readEarlierUsage, splitByModel, type ModelUsage } from "../models.js";
 import { roundTokens, type Round } from "../round.js";
-import { isSameModel, modelKey, type Prices, type Tokens } from "../session.js";
+import { isSameModel, modelKey, quotaTarget, type Prices, type QuotaTarget, type Tokens } from "../session.js";
 import { DEFAULT_SETTINGS, SETTINGS_EVENT, type QuotaState, type Settings } from "../types.js";
 
 export const STARTUP_MAX_AGE_MS = 5 * 60_000;
@@ -89,7 +89,7 @@ export function createStore(host: StoreHost) {
   const work = new Map<string, Work>();
   /** What sessions used before their last change of model, with the last model. */
   const earlier = new Map<string, { lastKey: string; usage: ModelUsage[] }>();
-  /** By integration. Null is a provider that has no limits to show. */
+  /** By folder and provider. Null is a provider that has no limits to show. */
   const limits = new Map<string, QuotaState | null>();
   /** What fills the context of the session in the details. Null when OpenCode can't tell. */
   let context: { id: string; usage: ContextUsage | null } | undefined;
@@ -99,7 +99,7 @@ export function createStore(host: StoreHost) {
   let failures = 0;
   let routed: string | undefined;
   let server: string | undefined;
-  let shownProvider: string | undefined;
+  let shownProvider: QuotaTarget | undefined;
   /** The session on screen while the server is asked for it, and whether something happened in it since. */
   let loading: { id: string; isLate: boolean } | undefined;
   /** How many times in a row the session on screen wasn't there. */
@@ -115,9 +115,11 @@ export function createStore(host: StoreHost) {
 
   const modelOf = (id: string): ModelRef | undefined => sessions.get(id)?.model ?? answered.get(id);
 
-  function providerOf(id: string): string | undefined {
+  function providerOf(id: string): QuotaTarget | undefined {
     const providerID = modelOf(id)?.providerID;
-    return providerID === undefined ? undefined : host.integrationOf(providerID);
+    const directory = directoryOf(id);
+    if (!providerID || !directory) return;
+    return quotaTarget(directory, providerID, host.integrationOf(providerID));
   }
 
   /** Whether a session is the one on screen or one of its subagents. */
@@ -239,26 +241,36 @@ export function createStore(host: StoreHost) {
   }
 
   /** `maxAgeMs` 0 always fetches. The server shares one request between all the windows. */
-  async function refreshLimits(id: string, maxAgeMs: number, directory: string | undefined): Promise<void> {
-    const output = await host.api.rpc<LimitsOutput>("limits", { id, maxAgeMs }, directory);
+  async function refreshLimits(target: QuotaTarget, maxAgeMs: number): Promise<void> {
+    const { ids, directory, key } = target;
+    const shown = shownProvider;
+    const output = await host.api.rpc<LimitsOutput>("limits", { ...ids, maxAgeMs }, directory);
+    if (!shown || shown !== shownProvider) return;
+    if (shown.key !== key) {
+      // Another folder may share this account. Only the server knows, so read our folder's cache.
+      if (shown.ids.id === ids.id && output?.state !== undefined) await lookAtLimits();
+      return;
+    }
     if (output && output.state !== undefined) {
       failures = 0;
-      limits.set(id, output.state);
+      limits.set(key, output.state);
     } else {
       // The server part starts a little after the window.
-      if (++failures < PATIENCE) return host.later(RETRY_S, () => void refreshLimits(id, maxAgeMs, directory));
-      limits.set(id, { ...(limits.get(id) ?? EMPTY), error: "no_server" });
+      if (++failures < PATIENCE) return host.later(RETRY_S, () => {
+        if (shown === shownProvider) void refreshLimits(target, maxAgeMs);
+      });
+      limits.set(key, { ...(limits.get(key) ?? EMPTY), error: "no_server" });
     }
     host.changed();
   }
 
   /** Takes what the server already knows, because another window or plugin can have asked. Makes no request to the provider. */
   async function lookAtLimits(): Promise<void> {
-    const id = routed && providerOf(routed);
-    if (!id) return;
-    const output = await host.api.rpc<LimitsOutput>("limits", { id, maxAgeMs: null }, directoryOf(routed));
-    if (!output || output.state === undefined || isDeepEqual(output.state, limits.get(id))) return;
-    limits.set(id, output.state);
+    const target = shownProvider;
+    if (!target) return;
+    const output = await host.api.rpc<LimitsOutput>("limits", { ...target.ids, maxAgeMs: null }, target.directory);
+    if (target !== shownProvider || output?.state === undefined || isDeepEqual(output.state, limits.get(target.key))) return;
+    limits.set(target.key, output.state);
     host.changed();
   }
 
@@ -294,9 +306,10 @@ export function createStore(host: StoreHost) {
   /** Fetches the limits when the session on screen moves to another provider. */
   function followProvider(): void {
     const next = routed ? providerOf(routed) : undefined;
-    if (next === shownProvider) return;
+    if (next?.key === shownProvider?.key) return;
     shownProvider = next;
-    if (next) void refreshLimits(next, STARTUP_MAX_AGE_MS, directoryOf(routed));
+    failures = 0;
+    if (next) void refreshLimits(next, STARTUP_MAX_AGE_MS);
   }
 
   /** The window shows another session, or none. */
@@ -359,7 +372,7 @@ export function createStore(host: StoreHost) {
     if (!session.parentID) {
       await loadPrompt(id);
       const provider = providerOf(id);
-      if (endsReply(event) && provider) void refreshLimits(provider, REPLY_MIN_AGE_MS, directoryOf(id));
+      if (endsReply(event) && provider) void refreshLimits(provider, REPLY_MIN_AGE_MS);
       if (id === routed) await loadReplies(id);
     }
     if (inFamily(id)) host.changed();
@@ -531,8 +544,9 @@ export function createStore(host: StoreHost) {
     /** Undefined until OpenCode answers. */
     context: () => (context && context.id === routed ? context.usage : undefined),
     limits: () => {
+      // The session can already be cached while open() waits for its latest details.
       const provider = routed ? providerOf(routed) : undefined;
-      return provider ? (limits.get(provider) ?? null) : null;
+      return provider ? (limits.get(provider.key) ?? null) : null;
     },
   };
 }
