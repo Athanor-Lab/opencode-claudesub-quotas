@@ -10,7 +10,7 @@ import { PITSTOP_EVENT, readPauses, type Pause } from "./pause.js";
 import { PitStop, Quotas, type LimitsOutput, type SettingsInput } from "./rpc.js";
 import { loadPrices } from "./pricing.js";
 import { SessionDialog } from "./session-dialog.js";
-import type { Prices } from "./session.js";
+import { quotaTarget, type Prices, type QuotaTarget } from "./session.js";
 import { SETTINGS_EVENT, type QuotaState, type Settings } from "./types.js";
 
 const TICK_MS = 5_000;
@@ -42,7 +42,7 @@ export default Plugin.define({
     const [settings, updateSettings] = context.storage.store("settings", {
       initial: { refreshSeconds: 0 },
     });
-    // By integration. Null is a provider that has no limits to show.
+    // By folder and provider. Null is a provider that has no limits to show.
     const [states, setStates] = createSignal<Record<string, QuotaState | null>>({});
     const [now, setNow] = createSignal(Date.now());
     // Null until the server part tells it.
@@ -52,29 +52,32 @@ export default Plugin.define({
     const { session: sessions } = context.data;
     const quotas = context.client.rpc(Quotas);
 
-    /** The integration that signs in to the provider a session uses. */
-    function providerOf(sessionID: string): string | undefined {
-      const providerID = sessions.get(sessionID)?.model?.providerID;
-      const providers = context.data.location.provider.list(context.location) ?? [];
-      return providers.find((provider) => provider.id === providerID)?.integrationID ?? providerID;
+    function providerOf(sessionID: string): QuotaTarget | undefined {
+      const session = sessions.get(sessionID);
+      if (!session?.model) return;
+      const { location, model: { providerID } } = session;
+      const providers = context.data.location.provider.list(location);
+      return quotaTarget(location.directory, providerID, providers?.find((provider) => provider.id === providerID)?.integrationID);
     }
-    const current = createMemo(() => {
+    const current = createMemo<QuotaTarget | undefined>(() => {
       const route = context.ui.router.current();
       return route.type === "session" ? providerOf(route.sessionID) : undefined;
-    });
+    }, undefined, { equals: (a, b) => a?.key === b?.key });
+    const stateOf = (target: QuotaTarget | undefined) => target && states()[target.key];
 
     let failures = 0;
     /** Null only looks at what is already known, also from other windows. */
-    async function update(id: string | undefined, maxAgeMs: number | null) {
-      if (!id) return;
+    async function update(target: QuotaTarget | undefined, maxAgeMs: number | null) {
+      if (!target) return;
+      const { key, directory, ids } = target;
       try {
-        const { state } = (await quotas.limits({ id, maxAgeMs })) as unknown as LimitsOutput;
+        const { state } = (await quotas.limits({ ...ids, maxAgeMs }, { location: { directory } })) as unknown as LimitsOutput;
         failures = 0;
-        setStates((all) => ({ ...all, [id]: state }));
+        setStates((all) => ({ ...all, [key]: state }));
       } catch {
         // The server part starts a little after the sidebar.
         if (++failures < PATIENCE) return;
-        setStates((all) => ({ ...all, [id]: { ...(all[id] ?? EMPTY), error: "no_server" } }));
+        setStates((all) => ({ ...all, [key]: { ...(all[key] ?? EMPTY), error: "no_server" } }));
       }
       setNow(Date.now());
     }
@@ -92,11 +95,11 @@ export default Plugin.define({
     function tick() {
       // The server part starts a little after the sidebar.
       if (fullTokens() === null) void syncSettings();
-      const id = current();
-      if (settings.refreshSeconds > 0) return update(id, settings.refreshSeconds * 1000);
-      const known = id ? states()[id] : undefined;
+      const target = current();
+      if (settings.refreshSeconds > 0) return update(target, settings.refreshSeconds * 1000);
+      const known = stateOf(target);
       const isSettled = known === null || Boolean(known?.fetchedAtMs);
-      return update(id, isSettled ? null : STARTUP_MAX_AGE_MS);
+      return update(target, isSettled ? null : STARTUP_MAX_AGE_MS);
     }
 
     void loadPrices().then(setPrices);
@@ -105,7 +108,7 @@ export default Plugin.define({
     void pitstop.status({}).then((status) => setPauses(readPauses(status)), () => {});
     void syncSettings();
     // Also when the session changes to a model of another provider.
-    createEffect(on(current, (id) => void update(id, STARTUP_MAX_AGE_MS)));
+    createEffect(on(current, (target) => void update(target, STARTUP_MAX_AGE_MS)));
     const timer = setInterval(() => void tick(), TICK_MS);
     const tracker = createActivityTracker();
     const endsReply = createReplyWatcher(
@@ -130,7 +133,7 @@ export default Plugin.define({
           prices={prices()}
           fullTokens={fullTokens() === true}
           earlierOf={earlierOf}
-          limits={states()[providerOf(sessionID) ?? ""]}
+          limits={stateOf(providerOf(sessionID))}
           now={now()}
         />
       ));
@@ -155,7 +158,7 @@ export default Plugin.define({
     context.ui.slot({
       prepend: "sidebar.footer",
       render: (input) => (
-        <Show when={states()[providerOf(input.sessionID) ?? ""]}>
+        <Show when={stateOf(providerOf(input.sessionID))}>
           {(state) => <PlanCard state={state()} now={now()} />}
         </Show>
       ),
@@ -169,7 +172,7 @@ export default Plugin.define({
     }
 
     function showPanel(title: string | null, duration: number) {
-      const state = states()[current() ?? ""];
+      const state = stateOf(current());
       if (!state) return context.ui.toast.show({ message: whyNoLimits(state), variant: "info" });
       context.ui.toast.show({
         title: title ?? planTitle(state, Date.now()).name,
@@ -197,8 +200,9 @@ export default Plugin.define({
           palette: true,
           slash: { name: "quota-now" },
           run: async () => {
-            await update(current(), 0);
-            showPanel(states()[current() ?? ""]?.error ? "Refresh failed" : "Limits refreshed", 5000);
+            const target = current();
+            await update(target, 0);
+            if (current() === target) showPanel(stateOf(target)?.error ? "Refresh failed" : "Limits refreshed", 5000);
           },
         },
         {

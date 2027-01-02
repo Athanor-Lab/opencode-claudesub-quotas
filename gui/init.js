@@ -351,6 +351,13 @@ function effortDots(effort) {
 }
 
 // src/session.ts
+function quotaTarget(directory, providerID, id = providerID) {
+  return {
+    key: JSON.stringify([directory, providerID, id]),
+    directory,
+    ids: { id }
+  };
+}
 function sumTokens(sessions) {
   const totals = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
   for (const { tokens } of sessions) {
@@ -843,7 +850,10 @@ function createStore(host) {
   const modelOf = (id) => sessions.get(id)?.model ?? answered.get(id);
   function providerOf(id) {
     const providerID = modelOf(id)?.providerID;
-    return providerID === undefined ? undefined : host.integrationOf(providerID);
+    const directory = directoryOf(id);
+    if (!providerID || !directory)
+      return;
+    return quotaTarget(directory, providerID, host.integrationOf(providerID));
   }
   function inFamily(id) {
     const seen = new Set;
@@ -961,26 +971,38 @@ function createStore(host) {
     work.set(id, known);
     return known;
   }
-  async function refreshLimits(id, maxAgeMs, directory) {
-    const output = await host.api.rpc("limits", { id, maxAgeMs }, directory);
+  async function refreshLimits(target, maxAgeMs) {
+    const { ids, directory, key } = target;
+    const shown = shownProvider;
+    const output = await host.api.rpc("limits", { ...ids, maxAgeMs }, directory);
+    if (!shown || shown !== shownProvider)
+      return;
+    if (shown.key !== key) {
+      if (shown.ids.id === ids.id && output?.state !== undefined)
+        await lookAtLimits();
+      return;
+    }
     if (output && output.state !== undefined) {
       failures = 0;
-      limits.set(id, output.state);
+      limits.set(key, output.state);
     } else {
       if (++failures < PATIENCE)
-        return host.later(RETRY_S, () => void refreshLimits(id, maxAgeMs, directory));
-      limits.set(id, { ...limits.get(id) ?? EMPTY, error: "no_server" });
+        return host.later(RETRY_S, () => {
+          if (shown === shownProvider)
+            refreshLimits(target, maxAgeMs);
+        });
+      limits.set(key, { ...limits.get(key) ?? EMPTY, error: "no_server" });
     }
     host.changed();
   }
   async function lookAtLimits() {
-    const id = routed && providerOf(routed);
-    if (!id)
+    const target = shownProvider;
+    if (!target)
       return;
-    const output = await host.api.rpc("limits", { id, maxAgeMs: null }, directoryOf(routed));
-    if (!output || output.state === undefined || isDeepEqual(output.state, limits.get(id)))
+    const output = await host.api.rpc("limits", { ...target.ids, maxAgeMs: null }, target.directory);
+    if (target !== shownProvider || output?.state === undefined || isDeepEqual(output.state, limits.get(target.key)))
       return;
-    limits.set(id, output.state);
+    limits.set(target.key, output.state);
     host.changed();
   }
   async function loadContext() {
@@ -1012,11 +1034,12 @@ function createStore(host) {
   }
   function followProvider() {
     const next = routed ? providerOf(routed) : undefined;
-    if (next === shownProvider)
+    if (next?.key === shownProvider?.key)
       return;
     shownProvider = next;
+    failures = 0;
     if (next)
-      refreshLimits(next, STARTUP_MAX_AGE_MS, directoryOf(routed));
+      refreshLimits(next, STARTUP_MAX_AGE_MS);
   }
   async function open(id, serverKey) {
     if (serverKey !== server) {
@@ -1081,7 +1104,7 @@ function createStore(host) {
       await loadPrompt(id);
       const provider = providerOf(id);
       if (endsReply(event) && provider)
-        refreshLimits(provider, REPLY_MIN_AGE_MS, directoryOf(id));
+        refreshLimits(provider, REPLY_MIN_AGE_MS);
       if (id === routed)
         await loadReplies(id);
     }
@@ -1246,7 +1269,7 @@ function createStore(host) {
     context: () => context && context.id === routed ? context.usage : undefined,
     limits: () => {
       const provider = routed ? providerOf(routed) : undefined;
-      return provider ? limits.get(provider) ?? null : null;
+      return provider ? limits.get(provider.key) ?? null : null;
     }
   };
 }
