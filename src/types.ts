@@ -46,6 +46,7 @@ export type QuotaError =
   | "meridian_provider"
   | "meridian_url"
   | "meridian_key"
+  | "unread"
   | "no_credentials"
   | "expired"
   | "rate_limited"

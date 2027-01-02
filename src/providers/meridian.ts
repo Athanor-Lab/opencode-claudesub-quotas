@@ -1,4 +1,4 @@
-import { get, isObject, list, text, title } from "./helpers.js";
+import { amount, get, isObject, list, number, text, title } from "./helpers.js";
 import type { Connector, Credential, Outcome } from "./types.js";
 import type { QuotaRow, QuotaState } from "../types.js";
 import { parseUsage } from "../usage.js";
@@ -68,8 +68,20 @@ export function meridianState(state: QuotaState, now: number): QuotaState | null
   return rows.length === state.rows.length ? state : { ...state, rows };
 }
 
+/**
+ * What was paid beyond the plan. Claude can count the requests of a proxy there, and then the
+ * plan's windows stand still. Without `exponent` an older Meridian counted in cents.
+ */
+function extraUsage(value: unknown): QuotaRow[] {
+  if (!isObject(value) || value["isEnabled"] !== true || typeof value["exponent"] !== "number") return [];
+  return amount("Extra usage", number(value["usedCredits"]), text(value["currency"]) ?? "USD", false);
+}
+
 function readQuota(body: unknown): Outcome {
   if (!isObject(body) || !Array.isArray(body["buckets"])) return null;
+  // Right after it starts, or while Anthropic doesn't tell it the limits, it answers with an empty list.
+  const sources = body["sources"];
+  if (!body["buckets"].length && isObject(sources) && sources["oauth"] === null) return "unread";
   const buckets = list(body["buckets"]).filter(({ type, utilization }) =>
     text(type) && (utilization == null || (typeof utilization === "number" && Number.isFinite(utilization) && utilization >= 0)),
   );
@@ -90,5 +102,5 @@ function readQuota(body: unknown): Outcome {
     if (type === "five_hour") rows.unshift(row);
     else rows.push(row);
   }
-  return { rows };
+  return { rows: [...rows, ...extraUsage(body["extraUsage"])] };
 }

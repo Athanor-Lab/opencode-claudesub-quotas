@@ -18,10 +18,10 @@ export interface Reading {
 
 /**
  * What an answer means: limits to show, a refused key (some services say so with HTTP 200),
- * or null when the shape isn't the expected one. An empty list of rows means there is nothing
- * to show for this account.
+ * "unread" from a service in between that doesn't know them now, or null when the shape isn't the
+ * expected one. An empty list of rows means there is nothing to show for this account.
  */
-export type Outcome = Reading | "refused" | null;
+export type Outcome = Reading | "refused" | "unread" | null;
 
 export interface Source {
   /** Null when this kind of sign-in can't read it. */
