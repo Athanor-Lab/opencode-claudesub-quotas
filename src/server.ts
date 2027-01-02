@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin";
 import { loadPrices } from "./pricing.js";
 import { createLimitsReader } from "./reader.js";
+import { createListener } from "./replies.js";
 import { Quotas, type LimitsInput, type SettingsInput } from "./rpc.js";
 import { createSettings } from "./settings.js";
 
@@ -29,10 +30,12 @@ export default Plugin.define({
       prices: async () => ({ prices: Object.fromEntries(await loadPrices()) }),
     });
 
+    const listen = createListener();
     const listening = new AbortController();
     void (async () => {
-      for await (const { type, data } of context.event.subscribe({ signal: listening.signal })) {
-        if (type === "session.step.ended") void readLimits.hear(data.sessionID, data.native).catch(() => {});
+      for await (const event of context.event.subscribe({ signal: listening.signal })) {
+        const heard = listen(event);
+        if (heard) void readLimits.hear(heard.sessionID, heard.native).catch(() => {});
       }
     })().catch(() => {});
     return () => listening.abort();
