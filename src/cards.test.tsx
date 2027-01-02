@@ -300,6 +300,12 @@ describe("plan", () => {
     expect(await lineCount(row("5-hour limit", 0), row("Weekly \u00b7 all models", 0), model(0))).toBe(6);
   });
 
+  test("a limit that doesn't count messages is shown like the others", async () => {
+    const limits = [row("Chat", 10, after(HOUR)), row("Completions", 100, after(HOUR))];
+    const drawn = async (rows: QuotaRow[]) => (await drawPlan({ plan: null, rows })).rows();
+    expect(await drawn([limits[0]!, { ...limits[1]!, isOtherUse: true }])).toEqual(await drawn(limits));
+  });
+
   test("its title says how old the numbers are, after five minutes", async () => {
     const titleAt = async (minutes: number, name = "Claude") =>
       (await drawPlan({ name, fetchedAtMs: NOW - minutes * 60_000 })).title();

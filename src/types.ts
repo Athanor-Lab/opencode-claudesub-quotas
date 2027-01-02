@@ -29,6 +29,8 @@ export interface QuotaRow {
   windowMs?: number;
   /** Counts one model only. opencode-pitstop stops only that model for it. */
   isSingleModel?: boolean;
+  /** Doesn't count the messages to a model, but images or completions for example. opencode-pitstop never stops for it. */
+  isOtherUse?: boolean;
   severity: Severity;
 }
 
@@ -59,7 +61,16 @@ export interface QuotaState {
   fetchedAtMs: number | null;
   /** Why the last fetch failed, or null when it succeeded. */
   error: QuotaError | null;
+  /** The provider sells plans with limits, and not only credits. opencode-pitstop needs it while there are no rows. */
+  hasLimits?: boolean;
 }
 
 export type FetchResult =
-  { ok: true; rows: QuotaRow[]; plan: string | null } | { ok: false; error: QuotaError; retryAfterMs?: number };
+  | {
+      ok: true;
+      rows: QuotaRow[];
+      plan: string | null;
+      /** There are no rows because the key was refused. Some services do that to who has no plan. */
+      isRefused?: boolean;
+    }
+  | { ok: false; error: QuotaError; retryAfterMs?: number };

@@ -38,6 +38,48 @@ async function show(id: string, answers: Record<string, unknown>, credential = K
   return [...(result.plan ? [`plan ${result.plan}`] : []), ...rows];
 }
 
+/** What each limit counts. */
+async function counts(id: string, answers: Record<string, unknown>, credential = KEY) {
+  pretend(answers);
+  const result = await fetchLimits(connectorOf(id)!, id, credential);
+  if (!result.ok) throw new Error(result.error);
+  return Object.fromEntries(result.rows.map(({ label, isSingleModel, isOtherUse }) => [label, isSingleModel ? "one model" : isOtherUse ? "other use" : "messages"]));
+}
+
+describe("what a limit counts", () => {
+  test("ChatGPT's additional limits count one model each", async () => {
+    const window = (percent: number, seconds: number) => ({ used_percent: percent, limit_window_seconds: seconds, reset_at: SOON_MS / 1000 });
+    const body = {
+      rate_limit: { primary_window: window(10, 18_000), secondary_window: window(10, 604_800) },
+      additional_rate_limits: [{ limit_name: "GPT-5.3-Codex-Spark", rate_limit: { primary_window: window(99, 18_000), secondary_window: window(50, 604_800) } }],
+    };
+    expect(await counts("openai", { "wham/usage": body }, OAUTH)).toEqual({
+      "5-hour limit": "messages",
+      "Weekly limit": "messages",
+      "5-hour \u00b7 GPT-5.3-Codex-Spark": "one model",
+      "Weekly \u00b7 GPT-5.3-Codex-Spark": "one model",
+    });
+  });
+
+  test("images, completions and tools are apart from the messages to a model", async () => {
+    const left = (percent: number) => ({ entitlement: 100, remaining: percent, percent_remaining: percent });
+    const snapshots = { premium_interactions: left(90), chat: left(90), completions: left(0) };
+    expect(await counts("github-copilot", { copilot_internal: { quota_reset_date: "2027-01-02", quota_snapshots: snapshots } }, OAUTH)).toEqual({
+      "Premium requests": "messages",
+      Chat: "messages",
+      Completions: "other use",
+    });
+    const entry = (type: string, unit: number, percentage: number) => ({ type, unit, number: 5, percentage, nextResetTime: SOON_MS });
+    expect(await counts("zai-coding-plan", { "api.z.ai": { success: true, data: { limits: [entry("TOKENS_LIMIT", 3, 10), entry("TIME_LIMIT", 5, 100)] } } })).toEqual({
+      "5-hour limit": "messages",
+      "Tools, monthly": "other use",
+    });
+    const window = (percentUsed: number) => ({ percentUsed, resetAt: SOON_MS });
+    const usage = { active: true, dailyInputTokens: window(0.1), weeklyInputTokens: window(0.1), dailyImages: window(1) };
+    expect(await counts("nano-gpt", { "subscription/v1": usage })).toEqual({ "Daily tokens": "messages", "Weekly tokens": "messages", "Daily images": "other use" });
+  });
+});
+
 describe("plans", () => {
   test("ChatGPT names its windows by their length", async () => {
     const window = (percent: number, seconds: number) => ({ used_percent: percent, limit_window_seconds: seconds, reset_at: SOON_MS / 1000 });

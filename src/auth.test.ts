@@ -61,6 +61,25 @@ test("a valid login is left alone", async () => {
   expect(await runs()).toBe("");
 });
 
+test("a login that is refused before its time is renewed too, or read again when another Claude Code did it", async () => {
+  await save(login("old", Date.now() + 3_600_000));
+  await writeFile(join(folder, "renewed"), login("new", Date.now() + 3_600_000));
+  await pretendClaude(`cp "${folder}/renewed" "${folder}/.credentials.json"`);
+  expect(await fetchUsage()).toMatchObject({ ok: true, rows: [{ percent: 23 }] });
+  expect(sent).toEqual(["Bearer old", "Bearer new"]);
+});
+
+test("a refused login that stays the same is tried once", async () => {
+  await save(login("old", Date.now() + 3_600_000));
+  const runs = await pretendClaude();
+  expect(await fetchUsage()).toEqual({ ok: false, error: "expired" });
+  // A token given by hand isn't Claude Code's to renew.
+  process.env["CLAUDE_CODE_OAUTH_TOKEN"] = "given";
+  expect(await fetchUsage()).toEqual({ ok: false, error: "expired" });
+  expect(sent).toEqual(["Bearer old", "Bearer given"]);
+  expect(await runs()).toBe("auth status\n");
+});
+
 test("a login that can't be renewed asks for a new one", async () => {
   await save(login("old", Date.now() - 1000));
   await pretendClaude("exit 1");
