@@ -157,6 +157,75 @@ var CLAUDE_ID = "claude-agent";
 var SETTINGS_EVENT = `rpc.${RPC_ID}.settings`;
 var DEFAULT_SETTINGS = { fullTokens: false };
 
+// src/session.ts
+function quotaTarget(directory, providerID, id = providerID) {
+  return {
+    key: JSON.stringify([directory, providerID, id]),
+    directory,
+    ids: { id }
+  };
+}
+function isFolderGone(answer) {
+  return answer?._tag === "LocationNotFoundError";
+}
+function sumTokens(sessions) {
+  const totals = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
+  for (const { tokens } of sessions) {
+    totals.input += tokens.input;
+    totals.output += tokens.output + tokens.reasoning;
+    totals.cacheWrite += tokens.cache.write;
+    totals.cacheRead += tokens.cache.read;
+  }
+  return totals;
+}
+function newTokens(totals) {
+  return totals.input + totals.output + totals.cacheWrite;
+}
+function countOtherModels(own, subagents) {
+  const others = subagents.flatMap(({ model, tokens }) => {
+    const used = sumTokens([{ tokens }]);
+    return model && !isSameModel(model, own) && newTokens(used) + used.cacheRead > 0 ? [modelKey(model)] : [];
+  });
+  return new Set(others).size;
+}
+var modelKey = ({ providerID, id }) => `${providerID}/${id}`;
+var isSameModel = (one, other) => other !== undefined && modelKey(one) === modelKey(other);
+function costOf(sessions, prices) {
+  let dollars = 0;
+  let known = 0;
+  let unknown = 0;
+  let estimated = false;
+  for (const session of sessions) {
+    if (session.cost > 0) {
+      dollars += session.cost;
+      known++;
+      continue;
+    }
+    const used = sumTokens([session]);
+    if (used.input + used.output + used.cacheWrite + used.cacheRead === 0)
+      continue;
+    const price = prices.get(session.model?.id ?? "") ?? prices.get(priceKey(session.modelName));
+    if (!price) {
+      unknown++;
+      continue;
+    }
+    known++;
+    estimated = true;
+    dollars += used.input * price.input + used.output * price.output + used.cacheWrite * cacheWritePrice(session.model, price) + used.cacheRead * price.cacheRead;
+  }
+  return known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
+}
+function cacheWritePrice(model, price) {
+  return model?.providerID === CLAUDE_ID ? 2 * price.input : price.cacheWrite;
+}
+function costText({ dollars, estimated, isPartial }) {
+  return `${isPartial ? "≥ " : estimated ? "≈ " : ""}${formatDollars(dollars)}`;
+}
+function priceKey(modelName) {
+  const name = modelName.toLowerCase().replace(/^claude\s+/, "");
+  return `claude-${name.replace(/[\s.]+/g, "-")}`;
+}
+
 // src/activity.ts
 var CHARS_PER_TOKEN = 4;
 var SAMPLE_MS = 500;
@@ -348,72 +417,6 @@ function paceCell(resetsAt, windowMs, nowMs, width) {
 function effortDots(effort) {
   const level = EFFORTS.indexOf(effort) + 1;
   return level === 0 ? null : "●".repeat(level) + "○".repeat(EFFORTS.length - level);
-}
-
-// src/session.ts
-function quotaTarget(directory, providerID, id = providerID) {
-  return {
-    key: JSON.stringify([directory, providerID, id]),
-    directory,
-    ids: { id }
-  };
-}
-function sumTokens(sessions) {
-  const totals = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
-  for (const { tokens } of sessions) {
-    totals.input += tokens.input;
-    totals.output += tokens.output + tokens.reasoning;
-    totals.cacheWrite += tokens.cache.write;
-    totals.cacheRead += tokens.cache.read;
-  }
-  return totals;
-}
-function newTokens(totals) {
-  return totals.input + totals.output + totals.cacheWrite;
-}
-function countOtherModels(own, subagents) {
-  const others = subagents.flatMap(({ model, tokens }) => {
-    const used = sumTokens([{ tokens }]);
-    return model && !isSameModel(model, own) && newTokens(used) + used.cacheRead > 0 ? [modelKey(model)] : [];
-  });
-  return new Set(others).size;
-}
-var modelKey = ({ providerID, id }) => `${providerID}/${id}`;
-var isSameModel = (one, other) => other !== undefined && modelKey(one) === modelKey(other);
-function costOf(sessions, prices) {
-  let dollars = 0;
-  let known = 0;
-  let unknown = 0;
-  let estimated = false;
-  for (const session of sessions) {
-    if (session.cost > 0) {
-      dollars += session.cost;
-      known++;
-      continue;
-    }
-    const used = sumTokens([session]);
-    if (used.input + used.output + used.cacheWrite + used.cacheRead === 0)
-      continue;
-    const price = prices.get(session.model?.id ?? "") ?? prices.get(priceKey(session.modelName));
-    if (!price) {
-      unknown++;
-      continue;
-    }
-    known++;
-    estimated = true;
-    dollars += used.input * price.input + used.output * price.output + used.cacheWrite * cacheWritePrice(session.model, price) + used.cacheRead * price.cacheRead;
-  }
-  return known === 0 ? null : { dollars, estimated, isPartial: unknown > 0 };
-}
-function cacheWritePrice(model, price) {
-  return model?.providerID === CLAUDE_ID ? 2 * price.input : price.cacheWrite;
-}
-function costText({ dollars, estimated, isPartial }) {
-  return `${isPartial ? "≥ " : estimated ? "≈ " : ""}${formatDollars(dollars)}`;
-}
-function priceKey(modelName) {
-  const name = modelName.toLowerCase().replace(/^claude\s+/, "");
-  return `claude-${name.replace(/[\s.]+/g, "-")}`;
 }
 
 // src/details.ts
@@ -1598,7 +1601,9 @@ module.exports = plugin.defineWindow((ctx) => {
         return response.ok ? response.json ?? null : null;
       },
       async rpc(method, input, directory) {
-        const response = await server.RpcAsync(RPC_ID, method, input, directory ? { directory } : {});
+        let response = await server.RpcAsync(RPC_ID, method, input, directory ? { directory } : {});
+        if (!response.ok && isFolderGone(response.json))
+          response = await server.RpcAsync(RPC_ID, method, input, {});
         return response.ok ? response.json?.output ?? null : null;
       }
     },

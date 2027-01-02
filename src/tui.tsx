@@ -10,7 +10,7 @@ import { PITSTOP_EVENT, readPauses, type Pause } from "./pause.js";
 import { PitStop, Quotas, type LimitsOutput, type SettingsInput } from "./rpc.js";
 import { loadPrices } from "./pricing.js";
 import { SessionDialog } from "./session-dialog.js";
-import { quotaTarget, type Prices, type QuotaTarget } from "./session.js";
+import { isFolderGone, quotaTarget, type Prices, type QuotaTarget } from "./session.js";
 import { SETTINGS_EVENT, type QuotaState, type Settings } from "./types.js";
 
 const TICK_MS = 5_000;
@@ -56,7 +56,8 @@ export default Plugin.define({
       const session = sessions.get(sessionID);
       if (!session?.model) return;
       const { location, model: { providerID } } = session;
-      const providers = context.data.location.provider.list(location);
+      const { provider } = context.data.location;
+      const providers = provider.list(location) ?? provider.list(context.location);
       return quotaTarget(location.directory, providerID, providers?.find((provider) => provider.id === providerID)?.integrationID);
     }
     const current = createMemo<QuotaTarget | undefined>(() => {
@@ -70,8 +71,13 @@ export default Plugin.define({
     async function update(target: QuotaTarget | undefined, maxAgeMs: number | null) {
       if (!target) return;
       const { key, directory, ids } = target;
+      const input = { ...ids, maxAgeMs };
       try {
-        const { state } = (await quotas.limits({ ...ids, maxAgeMs }, { location: { directory } })) as unknown as LimitsOutput;
+        const { state } = (await quotas.limits(input, { location: { directory } }).catch((error: unknown) => {
+          // The window's folder is still there.
+          if (isFolderGone(error)) return quotas.limits(input);
+          throw error;
+        })) as unknown as LimitsOutput;
         failures = 0;
         setStates((all) => ({ ...all, [key]: state }));
       } catch {

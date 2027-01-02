@@ -116,6 +116,48 @@ test("switching folders asks for the new session's quota even when both use the 
   expect(app.toasts[2]?.message).toContain("73%");
 });
 
+test("a session whose folder was deleted has the limits of the window's folder", async () => {
+  const app = createContext();
+  app.addSession({ id: "main", model: { id: "gpt", providerID: "team" }, location: { directory: "/deleted" } });
+  // OpenCode knows nothing of a folder that isn't there.
+  app.context.data.location.provider.list = (({ directory }: { directory: string }) =>
+    directory === "/deleted" ? undefined : [{ id: "team", integrationID: "shared-login" }]) as never;
+  const asked: unknown[] = [];
+  const rpc = app.context.client.rpc;
+  app.context.client.rpc = (input) => ({
+    ...rpc(input),
+    limits: async ({ id }, options) => {
+      asked.push([id, options?.location?.directory]);
+      if (options?.location) throw { _tag: "LocationNotFoundError", message: "Location not found: /deleted" };
+      return { state: LIMITS };
+    },
+  });
+  await start(app, null);
+  app.setRoute({ type: "session", sessionID: "main" });
+  await Bun.sleep(5);
+  app.run("quota");
+  expect(app.toasts[0]?.message).toContain("77%");
+  expect(asked).toEqual([
+    ["shared-login", "/deleted"],
+    ["shared-login", undefined],
+  ]);
+});
+
+test("a folder that is only starting isn't asked about elsewhere", async () => {
+  const app = createContext();
+  const folders: unknown[] = [];
+  const rpc = app.context.client.rpc;
+  app.context.client.rpc = (input) => ({
+    ...rpc(input),
+    limits: async (_, options) => {
+      folders.push(options?.location?.directory);
+      throw { _tag: "RpcError", type: "rpc.unavailable" };
+    },
+  });
+  await start(app);
+  expect(folders).toEqual(["/project"]);
+});
+
 test("a provider named constructor has no reading until the server answers", async () => {
   const app = createContext();
   await start(app, null);
