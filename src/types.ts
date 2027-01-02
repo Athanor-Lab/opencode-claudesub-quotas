@@ -29,6 +29,8 @@ export interface QuotaRow {
   windowMs?: number;
   /** Counts one model only. opencode-pitstop stops only that model for it. */
   isSingleModel?: boolean;
+  /** Doesn't count the messages to a model, but images or completions for example. opencode-pitstop never stops for it. */
+  isOtherUse?: boolean;
   severity: Severity;
 }
 

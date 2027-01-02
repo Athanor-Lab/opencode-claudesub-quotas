@@ -56,13 +56,13 @@ export const PLANS: Connector[] = [
         read: (body) => {
           if (!isObject(body) || !isObject(body["quota_snapshots"])) return null;
           const reset = body["quota_reset_date_utc"] ?? body["quota_reset_date"] ?? body["limited_user_reset_date"];
-          const row = (label: string, value: unknown) => {
+          const row = (label: string, value: unknown, isOtherUse = false) => {
             const quota = object(value);
             const isPlaceholder = number(quota["entitlement"]) === 0 && !number(quota["remaining"]);
             if (quota["unlimited"] === true || isPlaceholder) return [];
             // Seats billed by token can report a full allowance next to what they went over by.
             if (body["token_based_billing"] === true && (number(quota["overage_count"]) ?? 0) > 0) return [];
-            return limit(label, usedFrom(number(quota["percent_remaining"])), reset);
+            return limit(label, usedFrom(number(quota["percent_remaining"])), reset, isOtherUse ? { isOtherUse } : {});
           };
           const snapshots = body["quota_snapshots"];
           const plan = text(body["copilot_plan"]);
@@ -71,7 +71,8 @@ export const PLANS: Connector[] = [
             rows: [
               ...row("Premium requests", snapshots["premium_interactions"]),
               ...row("Chat", snapshots["chat"]),
-              ...row("Completions", snapshots["completions"]),
+              // What an editor writes ahead of the cursor.
+              ...row("Completions", snapshots["completions"], true),
             ],
           };
         },
@@ -125,7 +126,9 @@ export const PLANS: Connector[] = [
             plan: title(data["level"]),
             rows: list(data["limits"]).flatMap((item) => {
               const unit = number(item["unit"]);
-              const label = item["type"] === "TIME_LIMIT" ? "Tools, monthly" : unit === 3 ? `${number(item["number"]) ?? 5}-hour limit` : (labels[String(unit)] ?? "Limit");
+              // Web searches and the like, by their own servers.
+              if (item["type"] === "TIME_LIMIT") return limit("Tools, monthly", number(item["percentage"]), item["nextResetTime"], { isOtherUse: true });
+              const label = unit === 3 ? `${number(item["number"]) ?? 5}-hour limit` : (labels[String(unit)] ?? "Limit");
               return limit(label, number(item["percentage"]), item["nextResetTime"]);
             }),
           };
@@ -271,11 +274,12 @@ export const PLANS: Connector[] = [
         read: (body) => {
           if (!isObject(body)) return null;
           if (body["active"] !== true) return { rows: [] };
-          const row = (label: string, value: unknown) => {
+          const row = (label: string, value: unknown, isOtherUse = false) => {
             const window = object(value);
-            return limit(label, share(number(window["percentUsed"]), 1), window["resetAt"]);
+            return limit(label, share(number(window["percentUsed"]), 1), window["resetAt"], isOtherUse ? { isOtherUse } : {});
           };
-          return { rows: [...row("Daily tokens", body["dailyInputTokens"]), ...row("Weekly tokens", body["weeklyInputTokens"]), ...row("Daily images", body["dailyImages"])] };
+          const images = row("Daily images", body["dailyImages"], true);
+          return { rows: [...row("Daily tokens", body["dailyInputTokens"]), ...row("Weekly tokens", body["weeklyInputTokens"]), ...images] };
         },
         mayRefuse: true,
       },
