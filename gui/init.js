@@ -41,6 +41,12 @@ function errorText({ name, error }) {
   const isClaude = name === "Claude";
   const service = isClaude ? "Anthropic" : name;
   switch (error) {
+    case "meridian_provider":
+      return "Check the Meridian provider ID";
+    case "meridian_url":
+      return "Check baseURL (HTTPS or loopback)";
+    case "meridian_key":
+      return "Set the Meridian provider's apiKey";
     case "no_credentials":
       return isClaude ? "Not signed in: claude auth login" : "Not signed in: use /connect";
     case "expired":
@@ -63,7 +69,11 @@ function errorOf({ error, fetchedAtMs }, nowMs) {
   const isRecent = fetchedAtMs !== null && nowMs - fetchedAtMs < RECENT_MS;
   return error === "rate_limited" && isRecent ? null : error;
 }
-function planTitle({ name, fetchedAtMs }, nowMs) {
+function planTitle({ name, fetchedAtMs, rows }, nowMs) {
+  if (name === "Meridian" && fetchedAtMs !== null) {
+    for (const row of rows)
+      fetchedAtMs = Math.min(fetchedAtMs, row.observedAtMs ?? fetchedAtMs);
+  }
   const ageMs = fetchedAtMs === null ? 0 : nowMs - fetchedAtMs;
   return {
     name: name === "Claude" ? "Claude plan" : name,
@@ -162,7 +172,7 @@ function quotaTarget(directory, providerID, id = providerID) {
   return {
     key: JSON.stringify([directory, providerID, id]),
     directory,
-    ids: { id }
+    ids: id === providerID ? { id } : { id, providerID }
   };
 }
 function isFolderGone(answer) {
@@ -818,6 +828,28 @@ function combine(left, right, sign) {
   };
 }
 
+// src/providers/helpers.ts
+var HOUR = 3600;
+var DAY = 24 * HOUR;
+
+// src/usage.ts
+var HOUR_MS = 3600000;
+var WEEK_MS = 7 * 24 * HOUR_MS;
+
+// src/providers/meridian.ts
+var APP_WINDOWS = new Set(["seven_day_oauth_apps", "seven_day_cowork", "seven_day_omelette"]);
+function isCurrent(row, now) {
+  if (row.resetsAt)
+    return Date.parse(row.resetsAt) > now;
+  return row.observedAtMs === undefined || !row.windowMs || now - row.observedAtMs < row.windowMs;
+}
+function meridianState(state, now) {
+  const rows = state.rows.filter((row) => isCurrent(row, now));
+  if (!rows.length && state.fetchedAtMs !== null && !state.error)
+    return null;
+  return rows.length === state.rows.length ? state : { ...state, rows };
+}
+
 // src/gui/store.ts
 var STARTUP_MAX_AGE_MS = 5 * 60000;
 var REPLY_MIN_AGE_MS = 15000;
@@ -1272,7 +1304,8 @@ function createStore(host) {
     context: () => context && context.id === routed ? context.usage : undefined,
     limits: () => {
       const provider = routed ? providerOf(routed) : undefined;
-      return provider ? limits.get(provider.key) ?? null : null;
+      const state = provider ? limits.get(provider.key) ?? null : null;
+      return state?.name === "Meridian" ? meridianState(state, host.now()) : state;
     }
   };
 }

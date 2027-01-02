@@ -19,6 +19,8 @@ export const Quotas = Rpc.define({
         properties: {
           /** The integration that signs in to the provider. */
           id: { type: "string" },
+          /** The configured provider, when it differs from its integration. */
+          providerID: { type: "string" },
           /** Fetches again when the known limits are older. Null never fetches. */
           maxAgeMs: { type: ["number", "null"] },
         },
@@ -46,6 +48,7 @@ export type SettingsInput = Partial<Settings>;
 
 export interface LimitsInput {
   id: string;
+  providerID?: string;
   maxAgeMs: number | null;
 }
 

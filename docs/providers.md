@@ -1,6 +1,6 @@
 # Providers
 
-The card uses the sign-in you already have in OpenCode. There is nothing else to set up.
+The card uses the sign-in you already have in OpenCode. For Claude through [Meridian](meridian.md), list your custom provider IDs in the plugin options.
 
 | Shows | Providers |
 | --- | --- |
@@ -22,7 +22,7 @@ Left out on purpose:
 
 ## How the limits are read
 
-The server part asks OpenCode for the saved credential and sends it only to that provider, over HTTPS. The sidebar receives names, percentages and amounts, never the credential. The last known limits are kept in `~/.cache/opencode-gauges`, without keys.
+The server part asks OpenCode for the saved credential and sends it only to that provider, over HTTPS. For Meridian it uses the proxy key from the provider's settings. HTTP is allowed only for Meridian on loopback. The sidebar receives names, percentages and amounts, never the credential. The last known limits are kept in `~/.cache/opencode-gauges`, without keys.
 
 Limits are fetched when you open a session, when you change provider and after every prompt. All the open windows share the same request.
 
@@ -32,7 +32,7 @@ The example answers in the tests come from each provider's documentation or from
 
 ## How Claude's limits are read
 
-OpenCode doesn't have Claude's login, because Claude Code keeps it. So for Claude the plugin:
+With [Meridian](meridian.md), Gauges asks the proxy for its active profile's limits. With OpenCode's built-in Claude Agent, Claude Code keeps the login. For Claude Agent the plugin:
 
 - Reads the access token Claude Code saved: `CLAUDE_CODE_OAUTH_TOKEN`, then the macOS Keychain, then `.credentials.json` in `~/.claude` or `CLAUDE_CONFIG_DIR`. With `CLAUDE_CONFIG_DIR` set, it looks in the Keychain for the login of that folder.
 - Never changes the token. When it has expired, the plugin runs `claude auth status`, and Claude Code renews its own login. That asks no model anything and costs nothing. Only when Claude Code can't renew it either, for example after signing out, the card asks for `claude auth login`.

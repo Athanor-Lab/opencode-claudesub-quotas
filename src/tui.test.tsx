@@ -1,6 +1,8 @@
 /** @jsxImportSource @opentui/solid */
 import { afterEach, expect, test } from "bun:test";
 import { createRoot } from "solid-js";
+import { createLimits } from "./limits.js";
+import { createLimitsReader } from "./reader.js";
 import { createContext, draw, FOOTER_WIDTH, tokens, type PretendedContext } from "./test-sidebar.js";
 import plugin from "./tui.js";
 import type { QuotaState } from "./types.js";
@@ -86,6 +88,39 @@ test("/quota shows the limits in a notification", async () => {
   pretended.run("quota");
   expect(pretended.toasts[0]).toMatchObject({ title: "Claude plan", variant: "info" });
   expect(pretended.toasts[0]!.message).toContain("77%");
+});
+
+test("/quota and the sidebar follow a custom Meridian session, /quota-now refreshes it", async () => {
+  const pretended = createContext();
+  const context = {
+    integration: { connection: { active: async () => undefined, resolve: async () => undefined } },
+    options: { meridian: ["team-proxy"] },
+    provider: { get: async () => ({ data: { settings: { baseURL: "https://proxy.example.com/v1", apiKey: "x" } } }) },
+  };
+  const read = createLimitsReader(context, createLimits({ file: null }));
+  const rpc = pretended.context.client.rpc;
+  pretended.context.data.location.provider.list = () => [{ id: "team-proxy", integrationID: "shared-login" }];
+  pretended.context.client.rpc = (input) => ({
+    ...rpc(input),
+    limits: ({ id, maxAgeMs, providerID }) => read(id, maxAgeMs, providerID),
+  });
+  const realFetch = globalThis.fetch;
+  let utilization = 0.42;
+  globalThis.fetch = (async () => Response.json({ buckets: [{ type: "five_hour", utilization }] })) as unknown as typeof fetch;
+  try {
+    pretended.addSession({ id: "main", model: { id: "claude-opus-5-6", providerID: "team-proxy" } });
+    pretended.setRoute({ type: "session", sessionID: "main" });
+    await start(pretended, null);
+    utilization = 0.73;
+    pretended.run("quota");
+    expect(pretended.toasts[0]?.message).toContain("42%");
+    const footer = await draw(pretended, () => pretended.slots["sidebar.footer"]!({ sessionID: "main" }), FOOTER_WIDTH);
+    expect(await footer.title()).toBe("Meridian");
+    await pretended.run("quota-now");
+    expect(pretended.toasts[1]?.message).toContain("73%");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 test("switching folders asks for the new session's quota even when both use the same provider ID", async () => {

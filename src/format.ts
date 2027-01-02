@@ -50,6 +50,12 @@ export function errorText({ name, error }: Pick<QuotaState, "name" | "error">): 
   const isClaude = name === "Claude";
   const service = isClaude ? "Anthropic" : name;
   switch (error) {
+    case "meridian_provider":
+      return "Check the Meridian provider ID";
+    case "meridian_url":
+      return "Check baseURL (HTTPS or loopback)";
+    case "meridian_key":
+      return "Set the Meridian provider's apiKey";
     case "no_credentials":
       return isClaude ? "Not signed in: claude auth login" : "Not signed in: use /connect";
     case "expired":
@@ -76,7 +82,11 @@ export function errorOf({ error, fetchedAtMs }: QuotaState, nowMs: number): Quot
 }
 
 /** The title of a plan's card, with the age of its numbers when they are old. */
-export function planTitle({ name, fetchedAtMs }: QuotaState, nowMs: number): { name: string; age: string } {
+export function planTitle({ name, fetchedAtMs, rows }: QuotaState, nowMs: number): { name: string; age: string } {
+  // Only the windows still on screen count towards the age. Keep the request time for caching.
+  if (name === "Meridian" && fetchedAtMs !== null) {
+    for (const row of rows) fetchedAtMs = Math.min(fetchedAtMs, row.observedAtMs ?? fetchedAtMs);
+  }
   const ageMs = fetchedAtMs === null ? 0 : nowMs - fetchedAtMs;
   return {
     name: name === "Claude" ? "Claude plan" : name,

@@ -41,7 +41,7 @@ function resetTime(value: unknown): string | null {
   return new Date(value < 1e11 ? value * 1000 : value).toJSON();
 }
 
-/** These weekly windows count other applications, not individual Claude models. */
+/** These weekly windows count usage in other applications. */
 const APP_WINDOWS = new Set(["seven_day_oauth_apps", "seven_day_cowork", "seven_day_omelette"]);
 
 function windowOf(type: string) {
@@ -58,15 +58,11 @@ function isCurrent(row: QuotaRow, now: number): boolean {
   return row.observedAtMs === undefined || !row.windowMs || now - row.observedAtMs < row.windowMs;
 }
 
-/** Show the age of the oldest visible reading. Keep the time of our request for the refresh interval. */
-export function meridianState(state: QuotaState): QuotaState {
-  const now = Date.now();
+/** A window can expire in the server cache or on an idle desktop. */
+export function meridianState(state: QuotaState, now: number): QuotaState | null {
   const rows = state.rows.filter((row) => isCurrent(row, now));
-  let { fetchedAtMs } = state;
-  for (const row of rows) {
-    if (fetchedAtMs !== null && row.observedAtMs !== undefined) fetchedAtMs = Math.min(fetchedAtMs, row.observedAtMs);
-  }
-  return { ...state, rows, fetchedAtMs };
+  if (!rows.length && state.fetchedAtMs !== null && !state.error) return null;
+  return rows.length === state.rows.length ? state : { ...state, rows };
 }
 
 function readQuota(body: unknown): Outcome {

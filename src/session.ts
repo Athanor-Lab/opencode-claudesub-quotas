@@ -29,7 +29,7 @@ export function quotaTarget(directory: string, providerID: string, id = provider
   return {
     key: JSON.stringify([directory, providerID, id]),
     directory,
-    ids: { id },
+    ids: id === providerID ? { id } : { id, providerID },
   };
 }
 

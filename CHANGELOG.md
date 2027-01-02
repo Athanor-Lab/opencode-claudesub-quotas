@@ -4,6 +4,10 @@ What changed for the people who use the plugin. The rules for the numbers are in
 
 ## Unreleased
 
+### Added
+
+- See the active Claude profile's limits in `/quota` and the cards when you use [Meridian](docs/meridian.md), whatever you named the provider in OpenCode.
+
 ## 0.7.0 (2027-01-02)
 
 ### Added

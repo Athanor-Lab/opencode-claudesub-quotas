@@ -35,7 +35,7 @@ The same three cards live in the terminal's sidebar:
 opencode plugin add opencode-gauges
 ```
 
-That's all. It uses the sign-in you already have in OpenCode, with nothing else to set up. In the desktop app, choose **Enable** when it asks.
+It uses the sign-in you already have in OpenCode. In the desktop app, choose **Enable** when it asks. If you use Claude through [Meridian](https://github.com/Athanor-Lab/opencode-gauges/blob/master/docs/meridian.md), tell Gauges which providers use your proxy.
 
 Requires OpenCode 2.5.1 or later, and 2.6.7 or later for the desktop app. Still on OpenCode V1? Use the [`v1` branch](https://github.com/Athanor-Lab/opencode-gauges/tree/v1).
 
@@ -65,7 +65,8 @@ The card follows the model of the session: change model, and it shows that provi
 ## Your keys stay yours
 
 - A saved sign-in is sent only to the provider it belongs to, over HTTPS.
-- For Claude, it reads the login that Claude Code saved on your computer, and never changes it. When it expires, Claude Code itself renews it, and you don't have to do anything.
+- For Claude Agent, it reads the login that Claude Code saved on your computer, and never changes it. When it expires, Claude Code itself renews it.
+- For Meridian, Gauges sends only the proxy key to the configured server. Remote servers require HTTPS. HTTP works on loopback, including Meridian's default `http://127.0.0.1:3456/v1`.
 - The cards receive names, percentages and amounts, never a key.
 - There is no telemetry, and no server in between.
 

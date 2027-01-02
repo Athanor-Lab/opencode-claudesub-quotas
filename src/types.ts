@@ -43,6 +43,9 @@ export interface Amount {
 }
 
 export type QuotaError =
+  | "meridian_provider"
+  | "meridian_url"
+  | "meridian_key"
   | "no_credentials"
   | "expired"
   | "rate_limited"

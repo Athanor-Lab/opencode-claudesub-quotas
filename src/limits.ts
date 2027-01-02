@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fetchUsage } from "./api.js";
 import { connectorOf, fetchLimits } from "./providers/fetch.js";
+import { meridianState, type MeridianProvider } from "./providers/meridian.js";
 import { PLANS } from "./providers/plans.js";
 import type { Credential } from "./providers/types.js";
 import { CLAUDE_ID, type FetchResult, type QuotaRow, type QuotaState } from "./types.js";
@@ -53,23 +54,25 @@ export function createLimits({ file = CACHE_FILE, fetchClaude = fetchUsage }: Op
     id: string,
     maxAgeMs: number | null,
     credentialOf: (id: string) => Promise<Credential | undefined>,
+    proxy?: MeridianProvider,
   ): Promise<QuotaState | null> {
-    const connector = connectorOf(id);
+    const connector = proxy?.connector ?? connectorOf(id);
     if (id !== CLAUDE_ID && !connector) return null;
     await (loading ??= load());
 
     let key = CLAUDE_ID;
     let run = fetchClaude;
     if (connector) {
-      const credential = await credentialOf(id);
+      const credential = proxy?.credential ?? await credentialOf(id);
       if (!credential) return null;
-      key = keyOf(id, credential);
+      key = keyOf(id, credential, proxy?.url);
       run = () => fetchLimits(connector, id, credential);
     }
     const entry = entryOf(key, connector?.name ?? "Claude");
     if (maxAgeMs !== null) await update(entry, maxAgeMs, run);
 
     // An account without limits has nothing to show. While nothing is known yet, the card says so.
+    if (proxy) return meridianState({ ...entry.state, hasLimits: true }, Date.now());
     const state = bestOf(entry);
     if (state.rows.length === 0 && state.fetchedAtMs !== null && !state.error) return null;
     return { ...state, hasLimits: !connector || PLANS.includes(connector) };
@@ -174,7 +177,9 @@ function bestOf({ state, heard }: Entry): QuotaState {
 export type Limits = ReturnType<typeof createLimits>;
 
 /** Tells accounts apart without keeping anything of the key. OAuth tokens change, their account doesn't. */
-function keyOf(id: string, credential: Credential): string {
+function keyOf(id: string, credential: Credential, url?: string): string {
   const account = credential.type === "key" ? credential.key : JSON.stringify(credential.metadata?.["accountID"] ?? credential.metadata?.["orgID"] ?? "");
-  return `${id}:${createHash("sha256").update(`${id} ${account}`).digest("hex").slice(0, 16)}`;
+  // Two folders can give the same provider ID and placeholder key to different servers.
+  const identity = url ? JSON.stringify([id, url, account]) : `${id} ${account}`;
+  return `${id}:${createHash("sha256").update(identity).digest("hex").slice(0, 16)}`;
 }
