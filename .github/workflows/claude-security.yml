@@ -117,7 +117,7 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - name: Write the comment, and fail on a serious problem
+      - name: Write the comment, and fail on a problem
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -135,8 +135,8 @@ jobs:
             "\n\n<sub>Commit \($sha[0:7]), scanned by Claude Security \(.version) at \(.effort) effort. Claude can miss things, so this doesn\u0027t prove that the code is safe.</sub>"
           ' <<< "$REPORT" > comment.md
           gh pr comment "$NUMBER" --body-file comment.md --edit-last --create-if-none
-          if jq -e 'any(.problems[]; .severity == "HIGH" or .severity == "CRITICAL")' <<< "$REPORT" > /dev/null; then
-            echo "::error::Claude found a serious problem, see its comment"
+          if jq -e 'any(.problems[]; .severity != "LOW")' <<< "$REPORT" > /dev/null; then
+            echo "::error::Claude found a problem to fix, see its comment"
             exit 1
           fi
           if jq -e '.isVerified | not' <<< "$REPORT" > /dev/null; then
