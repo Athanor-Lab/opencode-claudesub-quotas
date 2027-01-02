@@ -129,7 +129,7 @@ jobs:
             (.problems | length) as $count |
             "## Claude security review\n\n" +
             (if $count == 0 then "No problem found in these changes." elif $count == 1 then "One problem found in these changes." else "\($count) problems found in these changes." end) +
-            (if .candidates > $count then " \(.candidates) were looked into, and the ones left out didn\u0027t hold." else "" end) + "\n" +
+            ((.candidates - $count) as $more | if $more == 1 then " One more suspicion was looked into, and it didn\u0027t hold." elif $more > 1 then " \($more) more suspicions were looked into, and they didn\u0027t hold." else "" end) + "\n" +
             (if .isVerified then "" else "\n**This scan isn\u0027t complete:** \(.reason)\n" end) +
             ([.problems[] | "\n- **\(.severity)** (\(.confidence | ascii_downcase) confidence) `\(.file):\(.line)` \(.problem)\n  Fix: \(.fix)"] | join("")) +
             "\n\n<sub>Commit \($sha[0:7]), scanned by Claude Security \(.version) at \(.effort) effort. Claude can miss things, so this doesn\u0027t prove that the code is safe.</sub>"
